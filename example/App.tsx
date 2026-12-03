@@ -16,6 +16,7 @@ import {
 } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
 import { Toaster, toast } from 'expo-hot-toast';
+import { PerfPanel } from './perf';
 
 /** iOS system colours, so the screen reads as a stock grouped list. */
 const palette = {
@@ -51,6 +52,13 @@ type Palette = (typeof palette)['light'];
  */
 const E2E = process.env.EXPO_PUBLIC_E2E === '1';
 const REQUEST_MS = E2E ? 15000 : 1600;
+/**
+ * Set at bundle time for the device performance runs (scripts/ios-perf.sh):
+ * shows the frame-meter panel (perf.tsx) at the bottom of the screen and
+ * starts in stacked mode. Off in every other build, so smoke flows are
+ * unaffected.
+ */
+const PERF = process.env.EXPO_PUBLIC_PERF === '1';
 
 /** Resolves after `ms`, or rejects with `message` when one is given. */
 function settleAfter(ms: number, message?: string): Promise<void> {
@@ -236,7 +244,7 @@ function Screen() {
   const scheme = useColorScheme() === 'dark' ? 'dark' : 'light';
   const colors = palette[scheme];
   const insets = useSafeAreaInsets();
-  const [stacked, setStacked] = useState(false);
+  const [stacked, setStacked] = useState(PERF);
 
   return (
     <View style={[styles.root, { backgroundColor: colors.background }]}>
@@ -245,7 +253,10 @@ function Screen() {
         contentInsetAdjustmentBehavior="never"
         contentContainerStyle={[
           styles.content,
-          { paddingTop: insets.top + 12, paddingBottom: insets.bottom + 24 },
+          {
+            paddingTop: insets.top + 12,
+            paddingBottom: insets.bottom + 24 + (PERF ? 150 : 0),
+          },
         ]}
       >
         <Pressable testID="play-demo" onLongPress={playDemo} accessibilityRole="header">
@@ -506,6 +517,14 @@ function Screen() {
           />
         </Section>
       </ScrollView>
+
+      {PERF ? (
+        <PerfPanel
+          bottomInset={insets.bottom}
+          stacked={stacked}
+          onToggleStacked={() => setStacked((on) => !on)}
+        />
+      ) : null}
 
       <Toaster
         stacked={stacked}

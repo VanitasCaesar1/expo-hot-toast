@@ -1,0 +1,85 @@
+# Stack stress on the device, with the frame meter running (needs a build with
+# EXPO_PUBLIC_PERF=1, and EXPO_PUBLIC_E2E=1 is recommended: tap-to-dismiss on
+# and slow Maestro steps cannot outlast the toasts). Burst of 5 into the
+# stacked Toaster, tap the front toast to fan the stack out, tap again, swipe
+# the front toast up and away, then a promise resolves into the stack. The
+# "Burst + fan out + swipe" meter window (9 s) covers the whole interaction.
+# scripts/ios-perf.sh records the screen around this flow.
+appId: dev.expohottoast.example
+---
+- launchApp:
+    clearState: true
+- runFlow:
+    when:
+      visible: ".*isn't responding.*"
+    commands:
+      - tapOn: "Wait"
+- extendedWaitUntil:
+    visible:
+      id: "perf-clear"
+    timeout: 120000
+- waitForAnimationToEnd:
+    timeout: 3000
+- assertVisible: "mode: stacked"
+- takeScreenshot: stress-0-start
+
+# Burst of 5 and the meter, together.
+- tapOn:
+    id: "perf-burst-fan-swipe"
+    waitToSettleTimeoutMs: 100
+- extendedWaitUntil:
+    visible: ".*Item 5 added to cart.*"
+    timeout: 10000
+- takeScreenshot: stress-1-burst-collapsed
+
+# Tap the front (newest) toast: the stack fans out.
+- tapOn:
+    text: ".*Item 5 added to cart.*"
+    waitToSettleTimeoutMs: 100
+- takeScreenshot: stress-2-fanned-out
+
+# Tap again: while fanned out a tap acts on the toast (dismisses it where tap
+# to dismiss is on, which the E2E build turns on).
+- tapOn:
+    text: ".*Item 5 added to cart.*"
+    waitToSettleTimeoutMs: 100
+- takeScreenshot: stress-3-second-tap
+
+# Flick the front toast up, off the top edge (same gesture as smoke/rich).
+# Toasts sit around 12% down on iOS.
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - swipe:
+          start: "50%, 12%"
+          end: "50%, 1%"
+          duration: 150
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - swipe:
+          start: "50%, 12%"
+          end: "50%, 1%"
+          duration: 150
+- takeScreenshot: stress-4-after-swipe
+
+# A promise resolves while the stack is up (started from the panel, so the
+# row does not depend on the scroll position).
+- tapOn:
+    id: "perf-promise-3"
+    waitToSettleTimeoutMs: 100
+- takeScreenshot: stress-5-promise-loading
+- extendedWaitUntil:
+    visible: ".*Request 1 done.*"
+    timeout: 15000
+- takeScreenshot: stress-6-promise-resolved
+
+# The 9 s burst window closes on its own; its result is the headline number.
+- extendedWaitUntil:
+    visible: ".*: done"
+    timeout: 30000
+- assertVisible:
+    id: "perf-result"
+- takeScreenshot: stress-7-result

@@ -1,0 +1,77 @@
+# Device frame meter (perf.tsx). Needs a build with EXPO_PUBLIC_PERF=1, which
+# shows the meter panel at the bottom of the screen. Runs each scenario, waits
+# for its result line (testID perf-result) and screenshots it, named
+# perf-<scenario>. Results also go to the console as `[perf] {json}`.
+# The panel sits at the bottom and toasts come from the top, so no scrolling.
+appId: dev.expohottoast.example
+---
+- launchApp:
+    clearState: true
+- runFlow:
+    when:
+      visible: ".*isn't responding.*"
+    commands:
+      - tapOn: "Wait"
+- extendedWaitUntil:
+    visible:
+      id: "perf-clear"
+    timeout: 120000
+# Let launch work (first render, JIT-free Hermes warm-up) finish before measuring.
+- waitForAnimationToEnd:
+    timeout: 3000
+
+# burst-5
+- tapOn:
+    id: "perf-clear"
+    waitToSettleTimeoutMs: 300
+- tapOn:
+    id: "perf-burst-5"
+    waitToSettleTimeoutMs: 100
+- extendedWaitUntil:
+    visible: "burst-5: done"
+    timeout: 30000
+- assertVisible:
+    id: "perf-result"
+- takeScreenshot: perf-1-burst-5
+
+# promise-3
+- tapOn:
+    id: "perf-clear"
+    waitToSettleTimeoutMs: 300
+- tapOn:
+    id: "perf-promise-3"
+    waitToSettleTimeoutMs: 100
+- extendedWaitUntil:
+    visible: "promise-3: done"
+    timeout: 30000
+- assertVisible:
+    id: "perf-result"
+- takeScreenshot: perf-2-promise-3
+
+# progress
+- tapOn:
+    id: "perf-clear"
+    waitToSettleTimeoutMs: 300
+- tapOn:
+    id: "perf-progress"
+    waitToSettleTimeoutMs: 100
+- extendedWaitUntil:
+    visible: "progress: done"
+    timeout: 30000
+- assertVisible:
+    id: "perf-result"
+- takeScreenshot: perf-3-progress
+
+# block-js
+- tapOn:
+    id: "perf-clear"
+    waitToSettleTimeoutMs: 300
+- tapOn:
+    id: "perf-block-js"
+    waitToSettleTimeoutMs: 100
+- extendedWaitUntil:
+    visible: "block-js: done"
+    timeout: 30000
+- assertVisible:
+    id: "perf-result"
+- takeScreenshot: perf-4-block-js
