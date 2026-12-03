@@ -23,6 +23,9 @@ import type { ToastTheme } from '../core/types';
 export const GLASS_SUPPORTED =
   Platform.OS === 'ios' && isLiquidGlassAvailable() && isGlassEffectAPIAvailable();
 
+/** The same answer as `GLASS_SUPPORTED`, under the name earlier versions exported. */
+export const NATIVE_GLASS = GLASS_SUPPORTED;
+
 // The second guard is for early iOS 26 betas, which threw inside the
 // `UIGlassEffect` initializer (expo/expo#40911): mounting a GlassView there
 // crashes rather than degrades, so "API not available" means "no glass".
