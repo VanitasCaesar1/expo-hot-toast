@@ -45,7 +45,7 @@ function withPlatform<T>(os: string, run: () => T): T {
 
 describe('info and warning', () => {
   it('draws a glyph for each, and plays the warning haptic only for warnings', () => {
-    render(<Toaster />);
+    render(<Toaster stacked={false} />);
     act(() => {
       toast.info('New version available');
       toast.warning('Storage almost full');
@@ -232,7 +232,7 @@ describe('Toaster: icons, haptics map, animation, preset', () => {
       });
       expect(radius).toBe(12);
       expect(fill).toBe(true);
-      // Placed against the bottom: the stack is positioned by `bottom`.
+      // Placed against the bottom: each toast hangs from the `bottom` inset.
       const stacks = nodesWithStyle((s) => s.position === 'absolute' && typeof s.bottom === 'number');
       expect(stacks.length).toBeGreaterThan(0);
     });
@@ -322,7 +322,8 @@ describe('progress', () => {
 
   it('keeps a progress toast on Android when it is tapped, unless asked', () => {
     jest.replaceProperty(Platform, 'OS', 'android');
-    render(<Toaster />);
+    // Material shows one snackbar at a time; this is about taps, not the cap.
+    render(<Toaster visibleToasts={3} stacked={false} />);
     let upload!: ReturnType<typeof toast.progress>;
     act(() => {
       upload = toast.progress('Uploading');
@@ -416,7 +417,8 @@ describe('shapes', () => {
       toast.hud('Added to Library');
     });
     expect(screen.getByText('Added to Library')).toBeTruthy();
-    expect(nodesWithStyle((s) => s.justifyContent === 'center' && s.top === 0 && s.bottom === 0).length).toBeGreaterThan(0);
+    // Hung from the middle of the screen; the bar shifts itself up by half its height.
+    expect(nodesWithStyle((s) => s.position === 'absolute' && s.top === '50%').length).toBeGreaterThan(0);
   });
 
   it('a banner sits against the top edge, padded by the safe area', () => {
@@ -510,8 +512,9 @@ describe('expandable and countdown', () => {
     act(() => {
       jest.advanceTimersByTime(3000);
     });
-    // Paused: the short toast outlives its duration while the details are open.
-    expect(screen.queryByText('Saved')).toBeTruthy();
+    // Paused: the short toast outlives its duration while the details are open
+    // (tucked behind the newer one, so hidden from queries by default).
+    expect(screen.queryByText('Saved', { includeHiddenElements: true })).toBeTruthy();
 
     act(() => {
       toast.dismiss('failed');
@@ -596,7 +599,7 @@ describe('screen readers', () => {
 describe('size changes', () => {
   const withLayout = () => screen.UNSAFE_root.findAll((node) => typeof node.type === 'string' && node.props.layout !== undefined).length;
 
-  it('glides the surface to a new size, as well as the stack', async () => {
+  it('uses no layout animation: the surface follows its measured height on the UI thread', async () => {
     render(<Toaster />);
     await act(async () => {
       await Promise.resolve();
@@ -604,11 +607,10 @@ describe('size changes', () => {
     act(() => {
       toast.loading('Saving');
     });
-    // The wrapper (the sibling push) and the surface (its own size).
-    expect(withLayout()).toBe(2);
+    expect(withLayout()).toBe(0);
   });
 
-  it('snaps under Reduce Motion', async () => {
+  it('uses none under Reduce Motion either', async () => {
     jest.spyOn(AccessibilityInfo, 'isReduceMotionEnabled').mockResolvedValue(true);
     render(<Toaster />);
     await act(async () => {
@@ -617,7 +619,7 @@ describe('size changes', () => {
     act(() => {
       toast.loading('Saving');
     });
-    expect(withLayout()).toBe(1);
+    expect(withLayout()).toBe(0);
   });
 });
 

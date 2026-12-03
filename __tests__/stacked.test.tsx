@@ -1,11 +1,15 @@
-import { render, renderHook, screen, act, fireEvent } from '@testing-library/react-native';
+import { render, renderHook, screen, act, fireEvent, cleanup } from '@testing-library/react-native';
 import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals';
-import { AccessibilityInfo, Platform, StyleSheet } from 'react-native';
-import { Toaster, stackShifts, STACK_PEEK } from '../src/components/toaster';
+import { AccessibilityInfo, Platform, Pressable, StyleSheet } from 'react-native';
+import * as Reanimated from 'react-native-reanimated';
+import { stub } from './reanimated-stub';
+import { Toaster } from '../src/components/toaster';
 import { toast } from '../src/core/toast';
-import { __resetStore } from '../src/core/store';
+import { getState, __resetStore } from '../src/core/store';
 import { __resetIdCounter } from '../src/core/ids';
 import { __resetAccessibilityCache, useScreenReaderEnabled } from '../src/utils/a11y';
+
+const mock = stub;
 
 beforeEach(() => {
   __resetStore();
@@ -15,49 +19,52 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  cleanup();
+  mock.__setLiveStyles(false);
   jest.useRealTimers();
   jest.restoreAllMocks();
 });
 
-describe('stackShifts', () => {
-  it('leaves the front toast where it is', () => {
-    expect(stackShifts([56, 56, 56], 14, true)[0]).toBe(0);
-  });
+type Host = { props: Record<string, any>; parent: Host | null };
 
-  it('tucks each toast behind the one in front, a peek further out', () => {
-    // Laid out: 0-56, 70-126, 140-196. Collapsed, the far edges land at
-    // 56, 66 and 76, so the second moves up by 60 and the third by 120.
-    expect(stackShifts([56, 56, 56], 14, true)).toEqual([0, -60, -120]);
-  });
-
-  it('moves the other way for a bottom stack', () => {
-    expect(stackShifts([56, 56, 56], 14, false)).toEqual([0, 60, 120]);
-  });
-
-  it('accounts for toasts of different heights', () => {
-    // A tall front toast (80): the second's far edge was at 80 + 14 + 40 and
-    // should be at 80 + peek.
-    const [, second] = stackShifts([80, 40], 14, true);
-    expect(second).toBe(80 + STACK_PEEK - (80 + 14 + 40));
-  });
-});
-
-/**
- * 0 when the toast showing `text` is tucked behind the front of a collapsed
- * stack, found through its text. Tucked content is also hidden from screen
- * readers, which is the marker read here: the enter fade's own opacity is
- * still at its first frame in tests, so opacity alone cannot tell them apart.
- */
-function contentOpacity(text: string): number | undefined {
-  let node = screen.getByText(text, { includeHiddenElements: true }).parent;
+/** True when the toast showing `text` is tucked behind the front of a collapsed stack. */
+function tucked(text: string): boolean {
+  let node = screen.getByText(text, { includeHiddenElements: true }).parent as Host | null;
   while (node) {
-    if (node.props.accessibilityElementsHidden === true) {
-      const style = StyleSheet.flatten(node.props.style) as { opacity?: number } | undefined;
-      return style?.opacity;
-    }
+    if (typeof node.props.accessibilityElementsHidden === 'boolean') return node.props.accessibilityElementsHidden;
     node = node.parent;
   }
-  return undefined;
+  throw new Error(`no toast content around "${text}"`);
+}
+
+/** The transform wrapper of the toast showing `text`. */
+function wrapperOf(text: string): Host {
+  let node = screen.getByText(text, { includeHiddenElements: true }).parent as Host | null;
+  while (node) {
+    const style = StyleSheet.flatten(node.props.style) as { transform?: Array<Record<string, number>> } | undefined;
+    if (style?.transform?.some((step) => 'translateY' in step)) return node;
+    node = node.parent;
+  }
+  throw new Error(`no transform wrapper around "${text}"`);
+}
+
+const place = (text: string) => {
+  const style = StyleSheet.flatten(wrapperOf(text).props.style) as { zIndex?: number; transform: Array<Record<string, number>> };
+  return {
+    y: style.transform.find((step) => 'translateY' in step)!.translateY!,
+    scale: style.transform.find((step) => 'scale' in step)!.scale!,
+    zIndex: style.zIndex,
+  };
+};
+
+/** Reports every mounted toast's first layout, which is what lets it enter and be placed. */
+function measureAll(height = 56) {
+  const bars = (screen as unknown as { UNSAFE_getAllByType: (type: unknown) => Array<{ props: Record<string, any> }> }).UNSAFE_getAllByType(Pressable);
+  act(() => {
+    bars.forEach((bar) => bar.props.onLayout?.({ nativeEvent: { layout: { height } } }));
+    // The reactions that place the toasts run on the UI thread when heights land.
+    mock.__react();
+  });
 }
 
 function three() {
@@ -68,36 +75,186 @@ function three() {
   });
 }
 
-describe('<Toaster stacked>', () => {
-  it('hides the content of every toast behind the front one', () => {
-    render(<Toaster stacked />);
+describe('<Toaster> stacks by default', () => {
+  it('shows the newest toast in front and tucks every older one behind it', () => {
+    render(<Toaster />);
     three();
 
-    // The newest toast is at the front.
-    expect(contentOpacity('third')).toBeUndefined();
-    expect(contentOpacity('second')).toBe(0);
-    expect(contentOpacity('first')).toBe(0);
+    expect(tucked('third')).toBe(false);
+    expect(tucked('second')).toBe(true);
+    expect(tucked('first')).toBe(true);
   });
 
-  it('fans out while pressed, and folds back after the finger lifts', () => {
-    jest.useFakeTimers();
-    render(<Toaster stacked />);
+  it('lays toasts out as a list with stacked={false}', () => {
+    render(<Toaster stacked={false} />);
+    three();
+    expect(tucked('second')).toBe(false);
+    expect(tucked('first')).toBe(false);
+  });
+
+  it('renders toasts front first, so a screen reader meets them in screen order', () => {
+    render(<Toaster />);
+    three();
+
+    const order = screen.getAllByText(/first|second|third/, { includeHiddenElements: true }).map((node) => node.props.children);
+    expect(order).toEqual(['third', 'second', 'first']);
+  });
+
+  it('draws the front toast over the ones behind it', () => {
+    render(<Toaster />);
+    three();
+
+    expect([place('third').zIndex, place('second').zIndex, place('first').zIndex]).toEqual([100, 99, 98]);
+  });
+
+  it('puts the oldest toast in front with reverseOrder', () => {
+    render(<Toaster reverseOrder />);
+    three();
+
+    expect(tucked('first')).toBe(false);
+    expect(tucked('second')).toBe(true);
+    expect(tucked('third')).toBe(true);
+    expect(place('first').zIndex).toBe(100);
+  });
+
+  it('is a list while a screen reader is running, which needs every toast\'s content', async () => {
+    jest.spyOn(AccessibilityInfo, 'isScreenReaderEnabled').mockResolvedValue(true);
+    render(<Toaster />);
+    await act(async () => {
+      await Promise.resolve();
+    });
+    three();
+
+    expect(tucked('second')).toBe(false);
+    expect(tucked('first')).toBe(false);
+    // Nothing to fan out, so a tap does not become a stack tap.
+    const press = screen.UNSAFE_getAllByType(Pressable)[0]!;
+    expect(press.props.onPress).toBeUndefined();
+  });
+});
+
+describe('<Toaster> tap to fan out', () => {
+  it('fans a collapsed stack out on a tap, without firing onPress or dismissing', () => {
+    const onPress = jest.fn();
+    render(<Toaster />);
+    act(() => {
+      toast('behind');
+      toast('front', { onPress, dismissOnTap: true });
+    });
+
+    fireEvent.press(screen.getByText('front'));
+
+    expect(tucked('behind')).toBe(false);
+    expect(onPress).not.toHaveBeenCalled();
+    expect(getState().toasts.every((t) => !t.dismissed)).toBe(true);
+
+    // Fanned out, a tap acts on the toast tapped, as usual.
+    fireEvent.press(screen.getByText('front'));
+    expect(onPress).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not fan out on press-in, which only pauses the timers', () => {
+    render(<Toaster />);
     three();
 
     fireEvent(screen.getByText('third'), 'pressIn');
-    expect(contentOpacity('second')).toBeUndefined();
+    expect(tucked('second')).toBe(true);
 
     fireEvent(screen.getByText('third'), 'pressOut');
-    expect(contentOpacity('second')).toBeUndefined();
+    expect(tucked('second')).toBe(true);
+  });
+
+  it('sets the expand value on the tap itself, so the spring starts on that frame', () => {
+    const springs = jest.spyOn(Reanimated, 'withSpring');
+    render(<Toaster />);
+    three();
+    springs.mockClear();
+
+    fireEvent.press(screen.getByText('third'));
+
+    expect(springs.mock.calls.some((call) => call[0] === 1)).toBe(true);
+  });
+
+  it('acts as before on a lone toast', () => {
+    render(<Toaster />);
+    act(() => {
+      toast('alone', { dismissOnTap: true });
+    });
+
+    fireEvent.press(screen.getByText('alone'));
+
+    expect(getState().toasts[0]).toMatchObject({ dismissed: true, dismissReason: 'tap' });
+  });
+
+  it('folds back after a while without interaction, and a touch holds it open', () => {
+    jest.useFakeTimers();
+    render(<Toaster />);
+    three();
+    fireEvent.press(screen.getByText('third'));
+    expect(tucked('second')).toBe(false);
+
+    act(() => {
+      jest.advanceTimersByTime(2000);
+    });
+    fireEvent(screen.getByText('third'), 'pressIn');
+    act(() => {
+      jest.advanceTimersByTime(5000);
+    });
+    expect(tucked('second')).toBe(false);
+
+    fireEvent(screen.getByText('third'), 'pressOut');
     act(() => {
       jest.advanceTimersByTime(2600);
     });
-    expect(contentOpacity('second')).toBe(0);
+    expect(tucked('second')).toBe(true);
   });
 
+  it('holds the timers while fanned out, and lets them run once it folds', () => {
+    jest.useFakeTimers();
+    render(<Toaster />);
+    act(() => {
+      toast('older', { duration: 3000 });
+      toast('newer', { duration: 3000 });
+    });
+    fireEvent.press(screen.getByText('newer'));
+
+    act(() => {
+      jest.advanceTimersByTime(2400);
+    });
+    expect(getState().toasts.every((t) => !t.dismissed)).toBe(true);
+
+    // Folds at 2.5 s; the timers then have what time was left.
+    act(() => {
+      jest.advanceTimersByTime(8000);
+    });
+    expect(getState().toasts.every((t) => t.dismissed)).toBe(true);
+  });
+
+  it('folds when fewer than two toasts are left', () => {
+    jest.useFakeTimers();
+    render(<Toaster />);
+    let front = '';
+    act(() => {
+      toast('old');
+      front = toast('new');
+    });
+    fireEvent.press(screen.getByText('new'));
+    act(() => {
+      toast.dismiss(front);
+    });
+    act(() => {
+      toast('newest');
+    });
+
+    // The stack is collapsed again for the next arrival.
+    expect(tucked('old')).toBe(true);
+  });
+});
+
+describe('<Toaster> placement', () => {
   it('brings the next toast to the front the moment the front one is dismissed', () => {
     jest.useFakeTimers();
-    render(<Toaster stacked />);
+    render(<Toaster />);
     let front = '';
     act(() => {
       toast('first');
@@ -108,30 +265,77 @@ describe('<Toaster stacked>', () => {
       toast.dismiss(front);
     });
     // 'third' is leaving; 'second' is the front now, not tucked behind it.
-    expect(contentOpacity('second')).toBeUndefined();
-    expect(contentOpacity('first')).toBe(0);
+    expect(tucked('second')).toBe(false);
+    expect(tucked('first')).toBe(true);
   });
 
-  it('is not collapsed without the prop', () => {
+  it('keeps a leaving toast where it was while its siblings move up', () => {
+    mock.__setLiveStyles(true);
+    jest.useFakeTimers();
+    render(<Toaster />);
+    let middle = '';
+    act(() => {
+      toast('oldest');
+      middle = toast('middle');
+      toast('newest');
+    });
+    measureAll(56);
+
+    // Collapsed: toast i is tucked i * 10 px, scaled about its near edge and
+    // pulled back by 56 * (1 - scale) so its far edge is what shows.
+    const before = { middle: place('middle').y, oldest: place('oldest').y };
+    expect(before.middle).toBeCloseTo(10 + 56 * 0.05);
+    expect(before.oldest).toBeCloseTo(20 + 56 * 0.1);
+
+    act(() => {
+      toast.dismiss(middle);
+    });
+
+    // The oldest moves up into the middle's place on the same commit...
+    expect(place('oldest').y).toBeCloseTo(before.middle);
+    // ...and the leaving toast is not retargeted: its offset is its old one plus
+    // the exit's own travel (a quarter of its height, toward its edge).
+    expect(place('middle').y).toBeCloseTo(before.middle - 56 * 0.25);
+  });
+
+  it('fans out to a list: heights ahead plus a gap each, at full size', () => {
+    mock.__setLiveStyles(true);
+    render(<Toaster gap={14} />);
+    three();
+    measureAll(56);
+
+    fireEvent.press(screen.getByText('third'));
+
+    expect(place('third')).toMatchObject({ y: 0, scale: 1 });
+    expect(place('second')).toMatchObject({ y: 56 + 14, scale: 1 });
+    expect(place('first')).toMatchObject({ y: 2 * (56 + 14), scale: 1 });
+  });
+
+  it('waits for a toast\'s first measurement before it enters', () => {
+    const enters = () =>
+      (Reanimated.withTiming as unknown as jest.Mock).mock.calls.filter((call) => call[0] === 1 && typeof call[2] === 'function');
+    const timing = jest.spyOn(Reanimated, 'withTiming');
+    render(<Toaster />);
+    act(() => {
+      toast('measured late');
+    });
+    expect(timing.mock.calls.filter((call) => call[0] === 1 && typeof call[2] === 'function')).toHaveLength(0);
+
+    measureAll(56);
+    expect(enters()).toHaveLength(1);
+  });
+});
+
+describe('<Toaster> with no layout animations', () => {
+  it('passes no `layout` or `entering`/`exiting` prop to any view', () => {
     render(<Toaster />);
     three();
-    expect(contentOpacity('second')).toBeUndefined();
-  });
-
-  it('stays expanded with reverseOrder', () => {
-    render(<Toaster stacked reverseOrder />);
-    three();
-    expect(contentOpacity('second')).toBeUndefined();
-  });
-
-  it('stays expanded while a screen reader is running', async () => {
-    jest.spyOn(AccessibilityInfo, 'isScreenReaderEnabled').mockResolvedValue(true);
-    render(<Toaster stacked />);
-    await act(async () => {
-      await Promise.resolve();
-    });
-    three();
-    expect(contentOpacity('second')).toBeUndefined();
+    const offenders = screen.UNSAFE_root.findAll(
+      (node) =>
+        typeof node.type === 'string' &&
+        (node.props.layout !== undefined || node.props.entering !== undefined || node.props.exiting !== undefined),
+    );
+    expect(offenders).toHaveLength(0);
   });
 });
 

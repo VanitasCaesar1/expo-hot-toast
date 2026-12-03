@@ -38,7 +38,8 @@ describe('Toaster — placement', () => {
   });
 
   it('keeps multiple simultaneous toasts on screen', () => {
-    render(<Toaster />);
+    // A list: in a stack the older toasts are tucked and hidden from queries.
+    render(<Toaster stacked={false} />);
     act(() => {
       toast('one');
       toast('two');
@@ -272,7 +273,7 @@ describe('Toaster — toastOptions', () => {
   it('applies a per-type bucket', () => {
     // Regression: the Toaster stripped `toastOptions.success` and friends before
     // resolving, so per-type defaults never reached a toast.
-    render(<Toaster toastOptions={{ success: { icon: <Text>per-type icon</Text> } }} />);
+    render(<Toaster stacked={false} toastOptions={{ success: { icon: <Text>per-type icon</Text> } }} />);
     act(() => {
       toast.success('done');
       toast.error('broke');

@@ -61,21 +61,19 @@ const shown = (height: number, duration = 250) => ({
 });
 
 /**
- * Where the stack's bottom edge lands: its `bottom`, raised by the transform the
- * keyboard lifts it with. The lift animates on device; here it lands at once.
+ * Where a toast's bottom edge lands: its `bottom` inset, raised by the transform
+ * the keyboard lifts the stack's frame with. The lift animates on device; here
+ * it lands at once.
  */
 const bottomOf = (position: string): number | undefined => {
-  const style = flatten(findStack(screen.toJSON(), position)?.props?.style);
+  const found = findStack(screen.toJSON(), position);
+  const style = flatten(found?.node.props?.style);
   if (typeof style.bottom !== 'number') return undefined;
-  const lift = ((style.transform ?? []) as Array<{ translateY?: number }>).reduce(
-    (sum, step) => sum - (step.translateY ?? 0),
-    0,
-  );
-  return style.bottom + lift;
+  return style.bottom + (found?.lift ?? 0);
 };
 
 const topOf = (position: string): number | undefined =>
-  flatten(findStack(screen.toJSON(), position)?.props?.style).top;
+  flatten(findStack(screen.toJSON(), position)?.node.props?.style).top;
 
 describe('Toaster — keyboard inset', () => {
   it('subscribes to the will-show events on iOS', () => {
@@ -275,14 +273,19 @@ describe('Toaster — keyboard inset on Android', () => {
  * as literals: if the mock's numbers move, these tests say so instead of silently
  * passing against a different inset.
  */
+/**
+ * The first toast placed at the anchor inset of `position`, and how far the
+ * frames above it lift it.
+ */
 function findStack(
   node: unknown,
   position: string,
-): { props: Record<string, any> } | null {
+  lift = 0,
+): { node: { props: Record<string, any> }; lift: number } | null {
   // A fragment of Toasters renders as a sibling array at the root.
   if (Array.isArray(node)) {
     for (const child of node) {
-      const found = findStack(child, position);
+      const found = findStack(child, position, lift);
       if (found) return found;
     }
     return null;
@@ -296,10 +299,14 @@ function findStack(
       ? typeof style.top === 'number' && style.bottom === undefined
       : typeof style.bottom === 'number' && style.top === undefined;
 
-  if (matches && style.position === 'absolute') return candidate as never;
+  if (matches && style.position === 'absolute') return { node: candidate as never, lift };
 
+  const raise = ((style.transform ?? []) as Array<{ translateY?: number }>).reduce(
+    (sum, step) => sum - (step.translateY ?? 0),
+    0,
+  );
   for (const child of candidate.children ?? []) {
-    const found = findStack(child, position);
+    const found = findStack(child, position, lift + raise);
     if (found) return found;
   }
   return null;
