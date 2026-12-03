@@ -154,9 +154,16 @@ describe('ToastIcon', () => {
 
   it('keys the accent table by every icon kind', () => {
     // An unkeyed entry would resolve to undefined and paint a black glyph.
-    for (const kind of ['success', 'error', 'loading', 'blank'] as const) {
+    for (const kind of ['success', 'error', 'info', 'warning'] as const) {
       expect(TOAST_ICON_ACCENTS[kind]).toMatch(/^#[0-9A-Fa-f]{6}$/);
     }
+  });
+
+  it('takes glyph colours from the theme, so a Toaster can override them', () => {
+    render(
+      <ToastIcon kind="success" size={20} theme={{ ...defaultTheme, accents: { ...defaultTheme.accents, success: '#123456' } }} />,
+    );
+    expect(getSvg('Path').props.stroke).toBe('#123456');
   });
 
   it('keeps a stable accent for repeated renders', () => {

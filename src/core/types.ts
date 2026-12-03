@@ -246,7 +246,7 @@ export type ToastClassNames = Partial<Record<ToastSlot, string>>;
 export interface IconTheme {
   /**
    * Stroke colour of the built-in glyph, and the colour of the loading
-   * spinner. Falls back to the per-type accent (TOAST_ICON_ACCENTS), and the
+   * spinner. Falls back to the theme's `accents`, and the
    * spinner to the theme text colour.
    */
   primary: string;
@@ -488,11 +488,26 @@ export interface ToastTheme {
   closeButtonBackground: string;
   gap: number;
   iconSize: number;
+  /**
+   * Whether success, error, info and warning toasts draw their status glyph.
+   * The loading spinner is always drawn. A toast's own `icon` is unaffected.
+   */
+  statusGlyphs: boolean;
+  /** Glyph colours by outcome. Each must reach 3:1 against the surface it sits on. */
+  accents: IconAccents;
   actionColor: string;
   actionPaddingHorizontal: number;
   /** Outcome colours for toasts with `richColors`. */
   rich: RichPalette;
   motion: MotionConfig;
+}
+
+/** Status glyph colours: one per outcome that has a glyph. */
+export interface IconAccents {
+  success: string;
+  error: string;
+  info: string;
+  warning: string;
 }
 
 /** One outcome's colours under `richColors`. */
@@ -513,8 +528,9 @@ export interface RichPalette {
   warning: RichColors;
 }
 
-export interface ToastThemeOverride extends Partial<Omit<ToastTheme, 'motion' | 'rich'>> {
+export interface ToastThemeOverride extends Partial<Omit<ToastTheme, 'motion' | 'rich' | 'accents'>> {
   motion?: Partial<MotionConfig>;
+  accents?: Partial<IconAccents>;
   rich?: { [K in keyof RichPalette]?: Partial<RichColors> };
 }
 

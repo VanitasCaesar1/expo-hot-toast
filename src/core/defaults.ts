@@ -2,24 +2,14 @@ import { PixelRatio } from 'react-native';
 import { Easing } from 'react-native-reanimated';
 import type {
   DurationPreset,
+  IconAccents,
   MotionConfig,
   ToastTheme,
   ToastThemeOverride,
   ToastType,
 } from './types';
 
-/**
- * rht's exact timing table. These are the numbers that make it feel like
- * react-hot-toast, so they are ported verbatim rather than tuned.
- */
-/**
- * Symbolic durations.
- *
- * `react-native-snackbar` has exported LENGTH_SHORT / LENGTH_LONG /
- * LENGTH_INDEFINITE for a decade, and `@lucaleukert/expo-toast` independently
- * settled on the same three names. Matching the ecosystem beats inventing a
- * fourth vocabulary.
- */
+/** Symbolic durations, named as in react-native-snackbar. */
 export const durationPresets: Record<DurationPreset, number> = {
   short: 2000,
   long: 4500,
@@ -94,18 +84,39 @@ export function reducedMotion(motion: MotionConfig): MotionConfig {
   };
 }
 
+/**
+ * Glyph colours, each at least 3:1 on its surface. `lightAccents` is for light
+ * surfaces (white, the Material dark snackbar); `darkAccents` for dark ones
+ * (#2C2C2E, the Material light snackbar).
+ */
+export const lightAccents: IconAccents = {
+  success: '#1E8E3E',
+  error: '#D70015',
+  info: '#0066CC',
+  warning: '#B25E00',
+};
+
+export const darkAccents: IconAccents = {
+  success: '#30D158',
+  error: '#FF6961',
+  info: '#64A8FF',
+  warning: '#FFB340',
+};
+
 export const defaultTheme: ToastTheme = {
-  // Real glass ignores these on iOS 26+, but they define the fallback ladder
-  // and the web/Android surface, so they have to be good on their own.
+  // Real glass ignores the surface colours on iOS 26+; they are the web and
+  // fallback surface.
   background: 'rgba(255,255,255,0.72)',
-  // Fully opaque. A translucent fill let text behind the toast ghost through
-  // it on Android, and drew the elevation shadow through the surface.
+  // Opaque, so text behind the toast cannot show through.
   fallbackBackground: '#FFFFFF',
   border: 'rgba(255,255,255,0.6)',
   color: '#1c1c1e',
+  // One line is 44pt tall (20pt text, 12pt above and below), so 22 is a true
+  // capsule. Taller toasts keep 22, which is also the radius of an iOS 26
+  // notification platter.
   radius: 22,
-  paddingVertical: 14,
-  paddingHorizontal: 18,
+  paddingVertical: 12,
+  paddingHorizontal: 16,
   maxWidth: 340,
   frostBlur: 18,
   frostSaturation: 180,
@@ -128,9 +139,10 @@ export const defaultTheme: ToastTheme = {
   maxFontSizeMultiplier: 2,
   closeButtonBackground: 'rgba(0,0,0,0.07)',
   gap: 10,
-  iconSize: 22,
-  // iOS's systemBlue in light mode; #0A84FF is its dark-mode value, which
-  // read at 3.65:1 on white.
+  iconSize: 20,
+  statusGlyphs: true,
+  accents: lightAccents,
+  // systemBlue (light); its dark value is in darkTheme.
   actionColor: '#007AFF',
   actionPaddingHorizontal: 12,
   rich: {
@@ -142,11 +154,7 @@ export const defaultTheme: ToastTheme = {
   motion: defaultMotion,
 };
 
-/**
- * Deep merge with motion special-cased. Shallow-spreading `motion` would let a
- * caller who overrides only `enter` silently reset every easing function back
- * to undefined, which crashes the animation rather than degrading.
- */
+/** Merges `motion`, `accents` and `rich` one level deep, so a partial override keeps the rest. */
 export function mergeTheme(
   base: ToastTheme,
   ...overrides: (ToastThemeOverride | undefined)[]
@@ -154,16 +162,16 @@ export function mergeTheme(
   let result: ToastTheme = {
     ...base,
     motion: { ...base.motion },
+    accents: { ...base.accents },
     rich: copyRich(base.rich),
   };
 
   for (const override of overrides) {
     if (!override) continue;
-    const { motion, rich, ...rest } = override;
+    const { motion, rich, accents, ...rest } = override;
     result = { ...result, ...rest } as ToastTheme;
     if (motion) result.motion = { ...result.motion, ...motion };
-    // One level deeper for the same reason: overriding only the error tint must
-    // not drop the success palette.
+    if (accents) result.accents = { ...result.accents, ...accents };
     if (rich) {
       result.rich = {
         success: { ...result.rich.success, ...rich.success },
