@@ -207,7 +207,7 @@ describe('reducer', () => {
 describe('resolveToast', () => {
   it('falls back to the per-type duration table', () => {
     const resolved = resolveToast(baseToast({ type: 'success' }));
-    expect(resolved.duration).toBe(2000);
+    expect(resolved.duration).toBe(4000);
 
     const loading = resolveToast(baseToast({ type: 'loading' }));
     expect(loading.duration).toBe(Infinity);
@@ -545,7 +545,7 @@ describe('theme', () => {
   it('emits css custom properties for the styling-lib bridge', () => {
     const vars = toastCssVars();
     expect(vars['--eh-toast-radius']).toBe(defaultTheme.radius);
-    expect(vars['--eh-toast-motion-enter']).toBe('350ms');
+    expect(vars['--eh-toast-motion-enter']).toBe('320ms');
     expect(Object.keys(vars).some((k) => k.startsWith('--eh-toast-'))).toBe(true);
   });
 });

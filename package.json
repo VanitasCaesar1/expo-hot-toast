@@ -88,7 +88,8 @@
     "build:web": "vite build -c vite.config.web.ts && tsc -p tsconfig.web.build.json && node scripts/web-types.mjs",
     "test:web": "vitest run -c vitest.web.config.ts",
     "typecheck:web": "tsc -p tsconfig.web.json",
-    "web:example": "vite -c example-web/vite.config.ts"
+    "web:example": "vite -c example-web/vite.config.ts",
+    "bench": "jest -c jest.bench.config.js --runInBand"
   },
   "react-native-builder-bob": {
     "source": "src",

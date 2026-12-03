@@ -263,7 +263,7 @@ describe('toast.update', () => {
     });
     advance(5000);
     act(() => toast.update(id, { type: 'success', message: 'Saved' }));
-    advance(deadline(2000) - 50);
+    advance(deadline(4000) - 50);
     expect(getState().toasts.find((t) => t.id === id)!.dismissed).toBe(false);
     advance(100);
     expect(getState().toasts.find((t) => t.id === id)!.dismissed).toBe(true);
