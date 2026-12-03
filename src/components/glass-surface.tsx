@@ -262,9 +262,8 @@ function fade(color: string, percent: number): string {
 /**
  * The web rung. The fill is `theme.background`, the translucent token, with any
  * glass tint laid over it, and the backdrop is blurred and saturated behind.
- * The edge is an inset shadow stack lit from the top left: a bright bevel, a
- * softer counter-bevel, an inner glow and a faint chromatic fringe, ringed by
- * the border colour and lifted by the theme's own shadow.
+ * The edge is three layers: the border colour as a hairline rim, one soft
+ * highlight along the top, and the theme's own shadow lifting it.
  *
  * React Native's types have no backdrop filter, so the style is cast; React
  * Native Web passes it through to the DOM, prefixing it for Safari.
@@ -274,11 +273,7 @@ function frostStyle(theme: ToastTheme, tintColor: string | undefined): ViewStyle
   const light = theme.frostHighlight;
   const shadow = [
     `inset 0 0 0 1px ${theme.border}`,
-    `inset 0 0 12px -4px ${fade(light, 60)}`,
-    `inset 1.5px 2.5px 1px -2px ${fade(light, 70)}`,
-    `inset -1.5px -2px 1px -2px ${fade(light, 50)}`,
-    'inset 2px 0 3px -1px rgb(80 160 255 / 0.06)',
-    'inset -2px 0 3px -1px rgb(255 90 150 / 0.06)',
+    `inset 0 1px 1px -0.5px ${fade(light, 70)}`,
     `0 ${theme.shadowOffsetY}px ${theme.shadowRadius * 2}px ${fade(theme.shadowColor, theme.shadowOpacity * 100)}`,
   ].join(', ');
   return {

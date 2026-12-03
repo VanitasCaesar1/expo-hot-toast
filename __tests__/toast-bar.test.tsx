@@ -146,6 +146,16 @@ describe('ToastBar — icons', () => {
     expect(getSvgNodes('Svg')).toHaveLength(0);
   });
 
+  it('draws no outcome glyph when the theme turns status glyphs off, but keeps its own icon and the spinner', () => {
+    const theme = { ...defaultTheme, statusGlyphs: false };
+    const bar = renderBar({ type: 'success', message: 'Saved' }, { theme });
+    expect(getSvgNodes('Svg')).toHaveLength(0);
+    bar.unmount();
+
+    renderBar({ type: 'success', message: 'Starred', icon: <Text>star</Text> }, { theme });
+    expect(screen.getByText('star')).toBeTruthy();
+  });
+
   it('draws no icon at all for blank', () => {
     renderBar({ type: 'blank', message: 'quiet' });
 

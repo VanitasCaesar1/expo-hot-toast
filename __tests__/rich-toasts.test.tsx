@@ -441,6 +441,16 @@ describe('shapes', () => {
     expect(nodesWithStyle((s) => s.backgroundColor === '#000000').length).toBeGreaterThan(0);
   });
 
+  it('the island takes its black fill and a hairline rim on the surface it draws', () => {
+    render(<Toaster />);
+    act(() => {
+      toast.island('AirPods connected');
+    });
+    expect(
+      nodesWithStyle((s) => s.backgroundColor === '#000000' && s.borderColor === 'rgba(255,255,255,0.22)' && s.borderWidth === 1).length,
+    ).toBeGreaterThan(0);
+  });
+
   it('on Android the island sits below the status bar', () => {
     withPlatform('android', () => {
       render(<Toaster />);
