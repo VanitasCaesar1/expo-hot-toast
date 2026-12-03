@@ -1,7 +1,6 @@
 import * as React from 'react';
 import { Keyboard, Platform, StyleSheet, View, useColorScheme } from 'react-native';
 import type { StyleProp, ViewStyle } from 'react-native';
-import { GlassContainer } from 'expo-glass-effect';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type {
@@ -15,7 +14,7 @@ import type {
   ToastThemeOverride,
   ToastType,
 } from '../core/types';
-import { animationMotion, materialTheme, resolvePreset } from '../core/presets';
+import { animationMotion, materialTheme, presetVisibleToasts, resolvePreset } from '../core/presets';
 import type { ToastAnimation, ToasterPreset } from '../core/presets';
 import { dropProgress } from '../core/progress';
 import { useToaster, useToasterCleanup } from '../core/use-toaster';
@@ -25,13 +24,19 @@ import { useToastTheme, mergeTheme } from '../theme/tokens';
 import { useReduceMotion, useReduceTransparency, useScreenReaderEnabled, announce } from '../utils/a11y';
 import { DEFAULT_HAPTICS, triggerToastHaptic } from '../utils/haptics';
 import { ToastBar, ToastBarContext } from './toast-bar';
-import type { StackPlacement, ToastBarContextValue, ToastIcons } from './toast-bar';
+import type { ToastBarContextValue, ToastIcons } from './toast-bar';
+import { useToastMotion } from './toast-motion';
+import type { HeightsValue } from './toast-motion';
+import { STACK_PEEK, stackDirection } from '../core/stack-math';
+import type { StackAnchor } from '../core/stack-math';
+import { reducedMotion } from '../core/defaults';
 import { resolveValue, toastSlot } from '../core/store';
 import Animated, {
   Easing,
-  LinearTransition,
+  runOnUI,
   useAnimatedStyle,
   useSharedValue,
+  withSpring,
   withTiming,
 } from 'react-native-reanimated';
 import type { SharedValue } from 'react-native-reanimated';
@@ -43,7 +48,7 @@ export interface ToasterProps {
   /** Newest toast at the far end of the stack. Default false. */
   reverseOrder?: boolean;
   /**
-   * Gap between toasts in px. Default 14. Also the GlassContainer spacing.
+   * Gap between toasts in px. Default 14.
    *
    * Named `gap` to match both Sonner implementations, which converged on it
    * independently. `gutter` is still accepted as a deprecated alias.
@@ -114,11 +119,11 @@ export interface ToasterProps {
   blur?: ToastBlur;
   /**
    * Collapse each stack: older toasts tuck behind the newest, showing only
-   * their edges, and the stack fans out while it is pressed. Default false.
+   * their edges. A tap fans the stack out; it folds back after a moment.
+   * Default true; `false` lays the toasts out as a list.
    *
-   * Ignored with `reverseOrder`, and while a screen reader is running, which
-   * needs every toast's content. Neighbouring glass toasts do not blend in a
-   * stacked Toaster, because tucked toasts overlap.
+   * A list while a screen reader is running, which needs every toast's content.
+   * With `reverseOrder` the oldest toast is the front of the stack.
    */
   stacked?: boolean;
   /**
@@ -176,63 +181,10 @@ function hasDynamicIsland(insetTop: number): boolean {
  */
 const DYNAMIC_ISLAND_HEIGHT = 37;
 
-/** How far each toast behind the front one peeks out of a collapsed stack, in px. */
-export const STACK_PEEK = 10;
-/** How much smaller each toast behind the front one is drawn. */
-const STACK_SCALE_STEP = 0.06;
-/** How long a fanned-out stack stays open after the finger lifts, in ms. */
+/** How long a fanned-out stack stays open without interaction, in ms. */
 const STACK_COLLAPSE_DELAY = 2500;
-/** Used for a toast that has not reported its height yet. */
-const ASSUMED_TOAST_HEIGHT = 56;
 
-/**
- * Offsets that collapse a stack laid out normally.
- *
- * Toast 0 is at the anchored edge; toast i sits after the i toasts in front of
- * it, each followed by `gap`. Collapsed, toast i's far edge lands `peek` px
- * past the far edge of the one in front, so each shows only a sliver. The
- * offset is the distance from where layout put that far edge to where it
- * should be: up for a top stack, down for a bottom one.
- */
-export function stackShifts(
-  heights: number[],
-  gap: number,
-  atTop: boolean,
-  peek: number = STACK_PEEK,
-): number[] {
-  const front = heights[0] ?? 0;
-  let before = 0;
-  return heights.map((height, i) => {
-    const laidOut = before + height;
-    before += height + gap;
-    const target = front + i * peek;
-    return atTop ? target - laidOut : laidOut - target;
-  });
-}
-
-/**
- * `stackShifts` for a stack that holds leaving toasts too. `live[i]` is toast
- * i's place among the live toasts, or undefined for one that is leaving; a
- * leaving toast is pinned at the front edge, behind the front.
- */
-export function stackShiftsFor(
-  heights: number[],
-  live: Array<number | undefined>,
-  gap: number,
-  atTop: boolean,
-  peek: number = STACK_PEEK,
-): number[] {
-  const frontAt = live.findIndex((n) => n === 0);
-  const front = frontAt >= 0 ? (heights[frontAt] ?? 0) : 0;
-  let before = 0;
-  return heights.map((height, i) => {
-    const laidOut = before + height;
-    before += height + gap;
-    const n = live[i];
-    const target = n === undefined ? height : front + n * peek;
-    return atTop ? target - laidOut : laidOut - target;
-  });
-}
+const NO_AHEAD: readonly string[] = [];
 
 const isTop = (position: ToastPosition) => position.startsWith('top');
 const isCenter = (position: ToastPosition) => position.includes('center');
@@ -258,7 +210,7 @@ export function Toaster({
   paused,
   haptics = true,
   announce: announceToasts = true,
-  stacked = false,
+  stacked = true,
   preset: presetProp = 'auto',
   animation,
   icons,
@@ -292,42 +244,29 @@ export function Toaster({
   const screenReader = useScreenReaderEnabled();
   const reduceTransparency = useReduceTransparency();
 
+  // Reduce Motion gets its own motion config rather than a global "skip
+  // animations" flag, so a reduced-motion user still gets the reflow and the
+  // dismissal, just without the flight: the dismissal is the feedback.
+  const effectiveTheme = React.useMemo(
+    () => (reduceMotion ? { ...theme, motion: reducedMotion(theme.motion) } : theme),
+    [theme, reduceMotion],
+  );
+
   const { toasts, pending, startPause, endPause, paused: timersPaused, countdownOf } = useToaster({
     toastOptions,
     toasterId,
     toastLimit,
-    visibleToasts,
+    visibleToasts: visibleToasts ?? presetVisibleToasts(preset),
     maxPending,
     dropPolicy,
     defaultPosition: position,
     paused,
-    // The exit still has to finish before the unmount, so the live duration is
-    // used rather than a hardcoded default — a consumer who lengthens the exit
-    // animation would otherwise have toasts vanish mid-flight.
-    exitDuration: theme.motion.exit,
-    motion: theme.motion,
+    // The exit has to finish before the unmount, so the live duration is used.
+    exitDuration: effectiveTheme.motion.exit,
+    motion: effectiveTheme.motion,
   });
 
   useToasterCleanup({ toasterId });
-
-  // Reduce Motion gets its own motion config rather than a global "skip
-  // animations" flag, so a reduced-motion user still gets the queue reflow and
-  // the dismissal — just without the flight. Removing animation entirely would
-  // also remove the feedback that tells them the toast was dismissed.
-  const effectiveTheme = React.useMemo(() => {
-    if (!reduceMotion) return theme;
-    return {
-      ...theme,
-      motion: {
-        ...theme.motion,
-        enterTranslate: 0,
-        exitTranslate: 0,
-        enterScale: 1,
-        exitScale: 1,
-        iconPopDelay: 0,
-      },
-    };
-  }, [theme, reduceMotion]);
 
   /**
    * Per-toast side effects, fired exactly once, keyed on a seen-id set.
@@ -393,81 +332,12 @@ export function Toaster({
     });
   }, [toasts, pending]);
 
-  /**
-   * The collapsed stack. Pressing any toast in it fans the stack out (and
-   * pauses the timers, as a press always does); it folds back a moment after
-   * the finger lifts, so there is time to reach a toast that has fanned out.
-   */
-  const collapsible = stacked && !reverseOrder && !screenReader;
-  const [expanded, setExpanded] = React.useState(false);
-  const collapseTimer = React.useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  React.useEffect(() => () => clearTimeout(collapseTimer.current), []);
-  const collapsed = collapsible && !expanded;
+  const motionRef = React.useRef(effectiveTheme.motion);
+  motionRef.current = effectiveTheme.motion;
 
-  const handlePressIn = React.useCallback(() => {
-    startPause();
-    if (!collapsible) return;
-    clearTimeout(collapseTimer.current);
-    setExpanded(true);
-  }, [startPause, collapsible]);
-  const handlePressOut = React.useCallback(() => {
-    endPause();
-    if (!collapsible) return;
-    clearTimeout(collapseTimer.current);
-    collapseTimer.current = setTimeout(() => setExpanded(false), STACK_COLLAPSE_DELAY);
-  }, [endPause, collapsible]);
-
-  // Measured toast heights, for tucking each toast exactly behind the ones in
-  // front of it. A ref plus a counter: the numbers are bookkeeping, but a new
-  // measurement has to re-place the stack.
-  const heights = React.useRef(new Map<string, number>());
-  const [, setMeasured] = React.useState(0);
-  const handleMeasure = React.useCallback((id: string, height: number) => {
-    if (heights.current.get(id) === height) return;
-    heights.current.set(id, height);
-    setMeasured((n) => n + 1);
-  }, []);
-  React.useEffect(() => {
-    const live = new Set(toasts.map((t) => t.id));
-    heights.current.forEach((_height, id) => {
-      if (!live.has(id)) heights.current.delete(id);
-    });
-  }, [toasts]);
-
-  // Everything handed to a toast is kept stable, so ToastSlot's memo holds and
-  // one toast's update re-renders that toast alone. Per-toast themes are cached
-  // by the toast's own override object; the stack placement by its numbers.
-  const themeFor = React.useMemo(() => {
-    const cache = new WeakMap<ToastThemeOverride, ToastBarContextValue['theme']>();
-    return (override: ToastThemeOverride | undefined) => {
-      if (!override) return effectiveTheme;
-      let merged = cache.get(override);
-      if (!merged) {
-        merged = mergeTheme(effectiveTheme, override);
-        cache.set(override, merged);
-      }
-      return merged;
-    };
-  }, [effectiveTheme]);
-  const placements = React.useRef(new Map<string, StackPlacement>()).current;
-  const placementFor = (depth: number, shift: number, scale: number, hidden: boolean): StackPlacement => {
-    const key = `${depth}|${shift}|${scale}|${hidden}`;
-    let placement = placements.get(key);
-    if (!placement) {
-      // Shifts come from measured heights, so every new message size adds a
-      // key. Starting over now and then keeps a long session from growing it
-      // without end; the cost is one re-render for the toasts on screen.
-      if (placements.size >= 256) placements.clear();
-      placement = { depth, shift, scale, hidden };
-      placements.set(key, placement);
-    }
-    return placement;
-  };
-  const handleDismiss = React.useCallback(
-    (id: string, reason: DismissReason) => dismiss(id, toasterId, reason),
-    [toasterId],
-  );
-
+  // Per bucket: toasts front first, each with its place, the live toasts ahead
+  // of it and the z it draws at. React owns the order; the UI thread owns the
+  // geometry (see toast-motion.tsx).
   const grouped = React.useMemo(() => {
     const map = new Map<Bucket, Toast[]>();
     for (const candidate of BUCKETS) map.set(candidate, []);
@@ -480,13 +350,205 @@ export function Toaster({
     return map;
   }, [toasts, position, preset]);
 
-  const keyboard = useKeyboard(insets.bottom, reduceMotion);
+  // Arrays of ids keep their identity while their content is the same, so a
+  // toast whose neighbours are unchanged gets the same prop and does not render.
+  const aheadCache = React.useRef(new Map<string, readonly string[]>()).current;
+  // The z a toast had while it was live; a leaving toast keeps it.
+  const zOf = React.useRef(new Map<string, number>()).current;
+  const stackLayout = React.useMemo(() => {
+    const layout = new Map<Bucket, { items: StackItem[]; live: number }>();
+    for (const candidate of BUCKETS) {
+      const list = grouped.get(candidate) ?? [];
+      if (list.length === 0) continue;
+      // The front of the stack is the newest toast, or the oldest with `reverseOrder`.
+      const ordered = reverseOrder ? [...list].reverse() : list;
+      const liveIds: string[] = [];
+      ordered.forEach((t) => {
+        if (isLive(t)) liveIds.push(t.id);
+      });
+      const items = ordered.map((t): StackItem => {
+        const index = liveIds.indexOf(t.id);
+        if (index < 0) return { toast: t, index: -1, ahead: NO_AHEAD, z: zOf.get(t.id) ?? 0 };
+        const key = liveIds.slice(0, index).join('|');
+        let ahead = aheadCache.get(key);
+        if (!ahead) {
+          if (aheadCache.size >= 128) aheadCache.clear();
+          ahead = liveIds.slice(0, index);
+          aheadCache.set(key, ahead);
+        }
+        const z = 100 - index;
+        zOf.set(t.id, z);
+        return { toast: t, index, ahead, z };
+      });
+      layout.set(candidate, { items, live: liveIds.length });
+    }
+    return layout;
+  }, [grouped, reverseOrder, aheadCache, zOf]);
 
-  const glassConfig = typeof glass === 'object' && glass !== null ? glass : {};
-  // Tucked toasts overlap, and overlapping glass in one container merges into
-  // a single blob, so a stacked Toaster keeps each toast's glass separate.
-  const containerized = glass !== false && glassConfig.containerize !== false && !stacked;
-  const containerSpacing = glassConfig.containerSpacing ?? resolvedGap;
+  const mostLive = React.useMemo(() => {
+    let most = 0;
+    stackLayout.forEach(({ live }) => {
+      most = Math.max(most, live);
+    });
+    return most;
+  }, [stackLayout]);
+
+  // The collapsed stack. A tap fans it out and holds the timers; it folds back
+  // a moment after the last touch, or when fewer than two toasts are left.
+  // Press-in alone only pauses the timers.
+  const listMode = !stacked || screenReader;
+  const [expanded, setExpanded] = React.useState(false);
+  const expand = useSharedValue(listMode ? 1 : 0);
+  const expandedRef = React.useRef(false);
+  const listModeRef = React.useRef(listMode);
+  listModeRef.current = listMode;
+  const liveRef = React.useRef(new Map<Bucket, number>());
+  liveRef.current = React.useMemo(() => {
+    const live = new Map<Bucket, number>();
+    stackLayout.forEach((value, key) => live.set(key, value.live));
+    return live;
+  }, [stackLayout]);
+  const collapseTimer = React.useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const holding = React.useRef(false);
+  const expandTarget = React.useRef(expand.value);
+
+  const springExpand = React.useCallback(
+    (to: number) => {
+      if (expandTarget.current === to) return;
+      expandTarget.current = to;
+      const spring = motionRef.current.stackSpring;
+      expand.value =
+        spring.duration > 0
+          ? withSpring(to, { duration: spring.duration, dampingRatio: spring.dampingRatio, overshootClamping: true })
+          : to;
+    },
+    [expand],
+  );
+  const release = React.useCallback(() => {
+    if (!holding.current) return;
+    holding.current = false;
+    endPause();
+  }, [endPause]);
+  const collapse = React.useCallback(() => {
+    clearTimeout(collapseTimer.current);
+    expandedRef.current = false;
+    setExpanded(false);
+    springExpand(0);
+    release();
+  }, [springExpand, release]);
+  const scheduleCollapse = React.useCallback(() => {
+    clearTimeout(collapseTimer.current);
+    collapseTimer.current = setTimeout(collapse, STACK_COLLAPSE_DELAY);
+  }, [collapse]);
+  React.useEffect(() => () => clearTimeout(collapseTimer.current), []);
+
+  // Fanned out whenever it is a list; otherwise as the tap left it. The shared
+  // value is set directly in the tap handler too, so it starts on the same frame.
+  const fanned = listMode || expanded;
+  React.useEffect(() => {
+    springExpand(fanned ? 1 : 0);
+  }, [fanned, springExpand]);
+
+  // Fewer than two live toasts is nothing to fan out.
+  React.useEffect(() => {
+    if (expanded && mostLive < 2) collapse();
+  }, [expanded, mostLive, collapse]);
+  React.useEffect(() => {
+    if (listMode && expandedRef.current) collapse();
+  }, [listMode, collapse]);
+
+  const stackPresses = React.useRef(new Map<Bucket, () => boolean>()).current;
+  const stackPressFor = (candidate: Bucket): (() => boolean) => {
+    let press = stackPresses.get(candidate);
+    if (!press) {
+      press = () => {
+        if (listModeRef.current || expandedRef.current || (liveRef.current.get(candidate) ?? 0) < 2) return false;
+        expandedRef.current = true;
+        springExpand(1);
+        setExpanded(true);
+        if (!holding.current) {
+          holding.current = true;
+          startPause();
+        }
+        scheduleCollapse();
+        return true;
+      };
+      stackPresses.set(candidate, press);
+    }
+    return press;
+  };
+
+  const handlePressIn = React.useCallback(() => {
+    startPause();
+    clearTimeout(collapseTimer.current);
+  }, [startPause]);
+  const handlePressOut = React.useCallback(() => {
+    endPause();
+    if (expandedRef.current) scheduleCollapse();
+  }, [endPause, scheduleCollapse]);
+
+  // Heights are written by each toast on the UI thread; this drops the ones
+  // that have left.
+  const heights: HeightsValue = useSharedValue<Record<string, number>>({});
+  const idsKey = toasts.map((t) => t.id).join('|');
+  React.useEffect(() => {
+    const keep = idsKey === '' ? [] : idsKey.split('|');
+    runOnUI((ids: string[]) => {
+      'worklet';
+      heights.modify((record) => {
+        'worklet';
+        for (const id in record) {
+          if (ids.indexOf(id) < 0) delete record[id];
+        }
+        return record;
+      });
+    })(keep);
+  }, [idsKey, heights]);
+
+  // Everything handed to a toast is kept stable, so ToastSlot's memo holds and
+  // one toast's update re-renders that toast alone. Per-toast themes are cached
+  // by the toast's own override object.
+  const themeFor = React.useMemo(() => {
+    const cache = new WeakMap<ToastThemeOverride, ToastBarContextValue['theme']>();
+    return (override: ToastThemeOverride | undefined) => {
+      if (!override) return effectiveTheme;
+      let merged = cache.get(override);
+      if (!merged) {
+        merged = mergeTheme(effectiveTheme, override);
+        cache.set(override, merged);
+      }
+      return merged;
+    };
+  }, [effectiveTheme]);
+  const handleDismiss = React.useCallback(
+    (id: string, reason: DismissReason) => dismiss(id, toasterId, reason),
+    [toasterId],
+  );
+
+  // Where each bucket's toasts hang: absolute, at the anchor inset.
+  const frames = React.useMemo(() => {
+    const sides = { position: 'absolute', left: insets.left + offset, right: insets.right + offset } as const;
+    return new Map<Bucket, ViewStyle>(
+      BUCKETS.map((candidate) => {
+        const frame: ViewStyle =
+          candidate === 'banner-top'
+            ? { position: 'absolute', left: 0, right: 0, top: 0 }
+            : candidate === 'banner-bottom'
+              ? { position: 'absolute', left: 0, right: 0, bottom: 0 }
+              : candidate === 'center'
+                ? { ...sides, top: '50%' }
+                : candidate === 'island'
+                  ? { ...sides, top: islandTop(insets.top) }
+                  : isTop(candidate as ToastPosition)
+                    ? { ...sides, top: insets.top + offset }
+                    : { ...sides, bottom: insets.bottom + offset };
+        return [candidate, frame];
+      }),
+    );
+  }, [insets.left, insets.right, insets.top, insets.bottom, offset]);
+
+  const keyboard = useKeyboard(insets.bottom, reduceMotion);
+  const selectionHaptics = haptics !== false;
 
   const content = (
     <View
@@ -497,92 +559,43 @@ export function Toaster({
       style={[StyleSheet.absoluteFill, styles.root, containerStyle]}
     >
       {BUCKETS.map((candidate) => {
-        const bucket = grouped.get(candidate) ?? [];
-        if (bucket.length === 0) return null;
+        const placed = stackLayout.get(candidate);
+        if (!placed) return null;
 
         const special = !POSITIONS.includes(candidate as ToastPosition);
-        const anchoredTop = candidate === 'banner-bottom' ? false : special ? true : isTop(candidate as ToastPosition);
+        const anchor: StackAnchor =
+          candidate === 'center' ? 'center' : candidate === 'banner-bottom' ? 'bottom' : special ? 'top' : isTop(candidate as ToastPosition) ? 'top' : 'bottom';
+        const anchoredTop = stackDirection(anchor) > 0;
         const keyboardInset = keyboardReach(keyboard.height, insets.bottom);
-
-        // One GlassContainer per stack, not one per toast. UIKit only merges
-        // glass views that share a container, so a container holding a single
-        // toast merged nothing: the stack drew as separate chips.
-        const Stack = containerized ? GlassContainer : View;
-        // The collapsed stack counts live toasts only. A leaving or pushed-out
-        // toast still takes its place in the layout until it unmounts, but it
-        // is not the front: counting it tucked the new front away behind a
-        // toast that was fading out. It is pinned at the front edge instead.
-        const liveIndex = new Map<string, number>();
-        bucket.forEach((t) => {
-          if (t.visible && !t.queued) liveIndex.set(t.id, liveIndex.size);
-        });
-        const shifts = collapsed
-          ? stackShiftsFor(
-              bucket.map((t) => heights.current.get(t.id) ?? ASSUMED_TOAST_HEIGHT),
-              bucket.map((t) => liveIndex.get(t.id)),
-              resolvedGap,
-              anchoredTop,
-            )
-          : undefined;
 
         // A bottom stack sits where it would with no keyboard up, and the
         // keyboard lifts it with a transform that glides alongside it.
         const lift = candidate === 'banner-bottom' ? keyboard.banner : anchoredTop ? undefined : keyboard.stack;
 
         return (
-          <StackFrame
-            key={candidate}
-            lift={lift}
-            // Positions the stack. When the keyboard lifts it, only this view
-            // changes: the toasts inside keep their props and do not re-render.
-            style={[
-              styles.stack,
-              candidate === 'banner-top'
-                ? { top: 0 }
-                : candidate === 'banner-bottom'
-                  ? { bottom: 0 }
-                  : [
-                      {
-                        paddingLeft: insets.left + offset,
-                        paddingRight: insets.right + offset,
-                      },
-                      candidate === 'center'
-                        ? styles.center
-                        : candidate === 'island'
-                          ? { top: islandTop(insets.top) }
-                          : anchoredTop
-                            ? { top: insets.top + offset }
-                            : { bottom: insets.bottom + offset },
-                    ],
-            ]}
-          >
-          <Stack
-            {...(containerized ? { spacing: containerSpacing } : null)}
-            pointerEvents="box-none"
-            style={[
-              {
-                gap: resolvedGap,
-                alignItems: special || isCenter(candidate as ToastPosition)
-                  ? 'center'
-                  : isRight(candidate as ToastPosition)
-                    ? 'flex-end'
-                    : 'flex-start',
-                // column-reverse puts array index 0 (the newest toast) nearest
-                // the anchored edge, which is the whole reason rht carries a
-                // sign flip through its offset arithmetic.
-                flexDirection:
-                  anchoredTop === !reverseOrder ? 'column' : 'column-reverse',
-              },
-            ]}
-          >
-            {bucket.map((t, i) => {
-              const live = liveIndex.get(t.id);
-              const depth = live ?? 99;
-              return (
+          // Full-screen and untouchable itself, so touches stay inside the
+          // parent's bounds on Android; the keyboard lifts this one view and
+          // the toasts inside keep their props.
+          <StackFrame key={candidate} lift={lift} style={StyleSheet.absoluteFill}>
+            {placed.items.map(({ toast: t, index, ahead, z }) => (
               <ToastSlot
                 key={t.id}
                 toast={t}
                 atTop={anchoredTop}
+                anchor={anchor}
+                index={index}
+                aheadIds={ahead}
+                // Only a toast behind the front reads it, so the front never
+                // re-renders when the stack opens or folds.
+                expanded={index <= 0 || fanned}
+                heights={heights}
+                expand={expand}
+                gap={resolvedGap}
+                peek={STACK_PEEK}
+                frame={frames.get(candidate)}
+                zIndex={z}
+                onStackPress={listMode ? undefined : stackPressFor(candidate)}
+                selectionHaptics={selectionHaptics}
                 reverseOrder={reverseOrder}
                 // Always the resolved scheme: left to itself, small glass on
                 // iOS 26 flips light or dark with the content behind it, while
@@ -599,19 +612,6 @@ export function Toaster({
                 onDismiss={handleDismiss}
                 onPressIn={handlePressIn}
                 onPressOut={handlePressOut}
-                stack={
-                  stacked
-                    ? placementFor(
-                        depth,
-                        shifts?.[i] ?? 0,
-                        collapsed && live !== undefined ? 1 - Math.min(live, 3) * STACK_SCALE_STEP : 1,
-                        // A leaving toast hides its content too: behind the
-                        // front, it showed through the glass.
-                        collapsed && (live === undefined || live > 0),
-                      )
-                    : undefined
-                }
-                onMeasure={stacked ? handleMeasure : undefined}
                 preset={preset}
                 icons={icons}
                 blur={blur}
@@ -633,9 +633,7 @@ export function Toaster({
               >
                 {children}
               </ToastSlot>
-              );
-            })}
-          </Stack>
+            ))}
           </StackFrame>
         );
       })}
@@ -652,6 +650,18 @@ export function Toaster({
     </ContainerComponent>
   );
 }
+
+/** A toast's place in its bucket's stack. */
+interface StackItem {
+  toast: Toast;
+  /** Among the live toasts, front 0; -1 while it leaves. */
+  index: number;
+  ahead: readonly string[];
+  z: number;
+}
+
+/** Live: on screen and not on its way out. */
+const isLive = (t: Toast): boolean => t.visible && !t.dismissed && !t.queued;
 
 interface ToastSlotProps extends ToastBarContextValue {
   toast: Toast;
@@ -675,7 +685,11 @@ const ToastSlot = React.memo(function ToastSlot({ toast, glass: toasterGlass, ch
   // default bar like any other type, so a custom element was drawn inside a
   // glass pill next to a stray glyph.
   if (toast.type === 'custom') {
-    return <CustomToast toast={toast} motion={bar.theme.motion} />;
+    return (
+      <PlacedToast toast={toast} bar={bar}>
+        {resolveValue(toast.message, toast)}
+      </PlacedToast>
+    );
   }
 
   // The Toaster-level `glass` setting is folded into the toast here (`resolved`
@@ -685,11 +699,18 @@ const ToastSlot = React.memo(function ToastSlot({ toast, glass: toasterGlass, ch
   // `bar` is the one source of truth for what the Toaster resolves per toast.
   // The built-in bar takes it as props; a `<ToastBar>` rendered from the render
   // prop reads the same object from context, so it matches without being told.
-  return children ? (
-    <ToastBarContext.Provider value={context}>
-      {children({ toast: resolved, theme: bar.theme })}
-    </ToastBarContext.Provider>
-  ) : (
+  if (children) {
+    const rendered = children({ toast: resolved, theme: bar.theme });
+    // A bar places itself. Anything else the render prop returns is placed
+    // here, in the toast's frame, like a custom toast.
+    const isBar = React.isValidElement(rendered) && rendered.type === ToastBar;
+    return (
+      <ToastBarContext.Provider value={context}>
+        {isBar ? rendered : <PlacedToast toast={toast} bar={bar}>{rendered}</PlacedToast>}
+      </ToastBarContext.Provider>
+    );
+  }
+  return (
     <ToastBar toast={resolved} {...bar} />
   );
 });
@@ -725,37 +746,61 @@ function glassKey(glass: boolean | GlassConfig): string {
 }
 
 /**
- * Placement and motion for a `toast.custom` element, and nothing else.
- *
- * Fades with the toast's `visible` flag rather than through an `exiting`
- * builder, so the fade runs during the store's exit window instead of after it.
- * A function message receives the toast, so a custom element can read
- * `visible` and run its own animation instead.
+ * Placement and motion for an element that draws its own surface (a
+ * `toast.custom`, or a render prop's own element), and nothing else: it stacks,
+ * enters and leaves like any toast. A function message receives the toast, so
+ * a custom element can read `visible` and run its own animation as well.
  */
-function CustomToast({ toast: t, motion }: { toast: Toast; motion: ToastSlotProps['theme']['motion'] }) {
-  // A toast pushed out by newer ones leaves like a dismissed one.
-  const isVisible = t.visible && !t.queued;
-  // Starts at 0 and is driven from an effect, so the first frame fades in
-  // rather than appearing at full opacity.
-  const opacity = useSharedValue(0);
-  React.useEffect(() => {
-    opacity.value = withTiming(isVisible ? 1 : 0, {
-      duration: isVisible ? motion.enter : motion.exit,
-      easing: isVisible ? motion.enterEasing : motion.exitEasing,
-    });
-  }, [isVisible, motion, opacity]);
-  const style = useAnimatedStyle(() => ({ opacity: opacity.value }));
+function PlacedToast({ toast: t, bar, children }: { toast: Toast; bar: ToastBarContextValue; children?: React.ReactNode }) {
+  const { theme, anchor = 'top', index = 0, aheadIds = NO_AHEAD, heights, expand, frame, zIndex } = bar;
+  const own = useSharedValue<Record<string, number>>({});
+  const ownExpand = useSharedValue(1);
+  const hidden = index > 0 && bar.expanded === false;
+  const { transformStyle, contentStyle, measure } = useToastMotion({
+    id: t.id,
+    // A toast pushed out by newer ones leaves like a dismissed one.
+    isVisible: t.visible && !t.queued,
+    motion: theme.motion,
+    anchor,
+    reverseOrder: bar.reverseOrder,
+    reduceMotion: bar.reduceMotion,
+    index,
+    aheadIds,
+    heights: heights ?? own,
+    expand: expand ?? ownExpand,
+    gap: bar.gap ?? 14,
+    peek: bar.peek ?? STACK_PEEK,
+    hidden,
+    panThreshold: 0,
+    dismissible: false,
+    allowRight: false,
+    allowLeft: false,
+    allowEdge: false,
+    allowAway: false,
+    edgeSign: anchor === 'bottom' ? 1 : -1,
+    onSwipe: noopSwipe,
+  });
+  const origin = anchor === 'bottom' ? 'center bottom' : 'center top';
 
   return (
     <Animated.View
-      layout={LinearTransition.duration(motion.queueShift).easing(motion.enterEasing)}
       pointerEvents="box-none"
-      style={[styles.custom, t.style, style]}
+      style={[frame ?? styles.custom, { alignItems: 'center', transformOrigin: origin }, zIndex === undefined ? null : { zIndex }, transformStyle]}
     >
-      {resolveValue(t.message, t)}
+      <Animated.View
+        pointerEvents="box-none"
+        onLayout={(event) => measure(event.nativeEvent.layout.height)}
+        importantForAccessibility={hidden ? 'no-hide-descendants' : undefined}
+        accessibilityElementsHidden={hidden}
+        style={[styles.custom, t.style, contentStyle]}
+      >
+        {children}
+      </Animated.View>
     </Animated.View>
   );
 }
+
+const noopSwipe = () => {};
 
 function mergeGlass(
   toasterGlass: ToasterProps['glass'],
@@ -942,18 +987,5 @@ const styles = StyleSheet.create({
   },
   custom: {
     alignItems: 'center',
-  },
-  // A HUD's stack fills the screen and centres it.
-  center: {
-    top: 0,
-    bottom: 0,
-    justifyContent: 'center',
-  },
-  stack: {
-    position: 'absolute',
-    left: 0,
-    right: 0,
-    // Set per stack from `offset`, so an edge-anchored toast keeps the same
-    // inset from the side as from the top or bottom.
   },
 });

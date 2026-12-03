@@ -1,25 +1,17 @@
 import * as React from 'react';
 import { I18nManager, PixelRatio, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import type { StyleProp, TextStyle, ViewStyle } from 'react-native';
-import Animated, {
-  FadeIn,
-  FadeOut,
-  LinearTransition,
-  cancelAnimation,
-  runOnJS,
-  useAnimatedStyle,
-  useSharedValue,
-  withDelay,
-  withSpring,
-  withTiming,
-} from 'react-native-reanimated';
-import { Gesture, GestureDetector } from 'react-native-gesture-handler';
+import Animated, { useSharedValue } from 'react-native-reanimated';
+import type { SharedValue } from 'react-native-reanimated';
+import { GestureDetector } from 'react-native-gesture-handler';
 import type { DismissReason, SwipeDirection, Toast, ToastBlur, ToastSlot, ToastTheme, ToastType } from '../core/types';
 import { resolveValue } from '../core/store';
 import { defaultTheme, mergeTheme } from '../core/defaults';
 import { resolvePreset, resolveVariant, variantMotion, variantTheme } from '../core/presets';
 import type { ToasterPreset } from '../core/presets';
 import { applyOwnProgress, progressValue } from '../core/progress';
+import { STACK_PEEK } from '../core/stack-math';
+import type { StackAnchor } from '../core/stack-math';
 import { bolder, useBoldText } from '../utils/a11y';
 import { withAlpha } from '../utils/color';
 import { Avatar, Chevron, CountBadge, CountdownRing, ProgressBar, ProgressPercent, ProgressRing } from './parts';
@@ -27,6 +19,11 @@ import { toast as toastApi } from '../core/toast';
 import { GlassSurface, GLASS_SUPPORTED } from './glass-surface';
 import { ToastIcon, CloseIcon } from './icons';
 import type { ToastIconKind } from './icons';
+import { exitDurationFor, useToastMotion } from './toast-motion';
+import { triggerSelectionHaptic } from '../utils/haptics';
+import type { HeightsValue } from './toast-motion';
+
+export { exitDurationFor };
 
 /**
  * What the Toaster resolves for one toast, beyond the toast itself.
@@ -47,10 +44,31 @@ export interface ToastBarContextValue {
   onDismiss: (id: string, reason: DismissReason) => void;
   onPressIn: () => void;
   onPressOut: () => void;
-  /** Where a `stacked` Toaster places this toast. Absent otherwise. */
-  stack?: StackPlacement;
-  /** Reports the toast's measured height, which a `stacked` Toaster needs. */
-  onMeasure?: (id: string, height: number) => void;
+  /** Which edge the toast's stack hangs from. Default: from `atTop`. */
+  anchor?: StackAnchor;
+  /** Place among the live toasts of its stack, 0 at the front; -1 while it leaves. Default 0. */
+  index?: number;
+  /** Ids of the live toasts in front of this one, front first. */
+  aheadIds?: readonly string[];
+  /** False for a toast tucked behind the front of a collapsed stack. Default true. */
+  expanded?: boolean;
+  /** Natural heights of the Toaster's toasts, by id; written by each bar. */
+  heights?: HeightsValue;
+  /** 0 for a collapsed stack, 1 for a fanned-out one. */
+  expand?: SharedValue<number>;
+  /** Gap between fanned-out toasts, and how far tucked ones peek, in px. */
+  gap?: number;
+  peek?: number;
+  /** Absolute placement at the anchor inset. Absent: the bar lays out in place. */
+  frame?: StyleProp<ViewStyle>;
+  zIndex?: number;
+  /**
+   * A tap on the toast. Returns true when it fanned a collapsed stack out, in
+   * which case the tap does nothing else.
+   */
+  onStackPress?: () => boolean;
+  /** Whether dragging past the dismiss threshold ticks a haptic. */
+  selectionHaptics?: boolean;
   /** The Toaster's preset, which picks the shape of `variant: 'auto'` toasts. */
   preset?: Exclude<ToasterPreset, 'auto'>;
   /** The Toaster's icon set, used for any type whose toast names no icon. */
@@ -73,19 +91,6 @@ export interface ToastBarContextValue {
 
 /** Icons for each type, and the close button, replacing the built-in glyphs. */
 export type ToastIcons = Partial<Record<Exclude<ToastType, 'custom'> | 'close', React.ReactNode>>;
-
-/**
- * A toast's place in a collapsed stack, computed by the Toaster.
- */
-export interface StackPlacement {
-  /** Distance from the front of the stack, 0 for the newest toast. */
-  depth: number;
-  /** Vertical offset that tucks it behind the toasts in front, in px. */
-  shift: number;
-  scale: number;
-  /** True for toasts behind the front one while collapsed: only their edge shows. */
-  hidden: boolean;
-}
 
 /**
  * Provided per toast by the Toaster. Lets `<ToastBar toast={t} />` inside the
@@ -127,10 +132,19 @@ export interface ToastBarProps {
   onPressOut?: () => void;
   /** Drag-to-dismiss threshold in px. 0 disables the gesture. Default 72. */
   panThreshold?: number;
-  /** Set by a `stacked` Toaster. */
-  stack?: StackPlacement;
-  /** Set by a `stacked` Toaster. */
-  onMeasure?: (id: string, height: number) => void;
+  /** Set by the Toaster: see `ToastBarContextValue`. */
+  anchor?: StackAnchor;
+  index?: number;
+  aheadIds?: readonly string[];
+  expanded?: boolean;
+  heights?: HeightsValue;
+  expand?: SharedValue<number>;
+  gap?: number;
+  peek?: number;
+  frame?: StyleProp<ViewStyle>;
+  zIndex?: number;
+  onStackPress?: () => boolean;
+  selectionHaptics?: boolean;
   /** Default: the Toaster's, else the platform's (`material` on Android, `glass` elsewhere). */
   preset?: Exclude<ToasterPreset, 'auto'>;
   /** Default: the Toaster's icon set. */
@@ -155,22 +169,12 @@ export interface ToastBarProps {
   }) => React.ReactNode;
 }
 
-/** Used as the travel reference before onLayout has reported a real height. */
-const ASSUMED_HEIGHT = 56;
-
-/** rht pops its icon in from 0.6. */
-const ICON_POP_FROM_SCALE = 0.6;
-
 const noop = () => {};
 
 /** A HUD is at least this wide, as a system HUD is, whatever its label. */
 const HUD_MIN_WIDTH = 176;
 
-/** A short, barely bouncing spring, close to SwiftUI's `.snappy`. */
-const SNAP_BACK = { duration: 320, dampingRatio: 0.82 } as const;
-
-/** Below Android's 8dp touch slop, so a toast's drag wins over a scroll view behind it. */
-const ANDROID_SLOP = 6;
+const NO_AHEAD: readonly string[] = [];
 
 export const ToastBar = React.memo(function ToastBar({
   toast,
@@ -184,8 +188,18 @@ export const ToastBar = React.memo(function ToastBar({
   onPressIn: onPressInProp,
   onPressOut: onPressOutProp,
   panThreshold: panThresholdProp,
-  stack: stackProp,
-  onMeasure: onMeasureProp,
+  anchor: anchorProp,
+  index: indexProp,
+  aheadIds: aheadIdsProp,
+  expanded: expandedProp,
+  heights: heightsProp,
+  expand: expandProp,
+  gap: gapProp,
+  peek: peekProp,
+  frame: frameProp,
+  zIndex: zIndexProp,
+  onStackPress: onStackPressProp,
+  selectionHaptics: selectionHapticsProp,
   preset: presetProp,
   icons: iconsProp,
   blur: blurProp,
@@ -270,8 +284,22 @@ export const ToastBar = React.memo(function ToastBar({
   const panThreshold = panThresholdProp ?? slot?.panThreshold ?? 72;
   const onPressIn = onPressInProp ?? slot?.onPressIn ?? noop;
   const onPressOut = onPressOutProp ?? slot?.onPressOut ?? noop;
-  const stack = stackProp ?? slot?.stack;
-  const onMeasure = onMeasureProp ?? slot?.onMeasure;
+  const anchor: StackAnchor = anchorProp ?? slot?.anchor ?? (atTop ? 'top' : 'bottom');
+  const index = indexProp ?? slot?.index ?? 0;
+  const aheadIds = aheadIdsProp ?? slot?.aheadIds ?? NO_AHEAD;
+  const stackExpanded = expandedProp ?? slot?.expanded ?? true;
+  const gap = gapProp ?? slot?.gap ?? 14;
+  const peek = peekProp ?? slot?.peek ?? STACK_PEEK;
+  const frame = frameProp ?? slot?.frame;
+  const zIndex = zIndexProp ?? slot?.zIndex;
+  const onStackPress = onStackPressProp ?? slot?.onStackPress;
+  const selectionHaptics = (selectionHapticsProp ?? slot?.selectionHaptics ?? false) && toast.haptics !== false;
+  // A bar rendered outside a Toaster has no stack: it keeps its own record and
+  // stays fanned out.
+  const ownHeights = useSharedValue<Record<string, number>>({});
+  const ownExpand = useSharedValue(1);
+  const heights = heightsProp ?? slot?.heights ?? ownHeights;
+  const expand = expandProp ?? slot?.expand ?? ownExpand;
   const onDismiss =
     onDismissProp ??
     slot?.onDismiss ??
@@ -279,39 +307,11 @@ export const ToastBar = React.memo(function ToastBar({
 
   const { motion } = theme;
 
-  const dragX = useSharedValue(0);
-  // Written by the pan handler on the UI thread, read when the exit starts, so
-  // a hard fling gets a proportionally shorter exit.
-  const fling = useSharedValue(0);
-  // Measured height feeds the enter and exit travel. A shared value so the
-  // animated style reads it on the UI thread without a re-render.
-  const height = useSharedValue(ASSUMED_HEIGHT);
-  // 0 = off screen, 1 = settled. One clock for travel, scale and the content
-  // fade, so enter and exit read as one motion rather than three.
-  const presence = useSharedValue(0);
-  // Vertical drag, toward the toast's own edge: up for a top toast, down for a
-  // bottom one, the way a notification is flicked away.
-  const dragY = useSharedValue(0);
-  // Which axis the current drag locked to: 0 undecided, 1 sideways, 2 vertical.
-  const dragAxis = useSharedValue(0);
-  // A collapsed stack tucks this toast behind the ones in front of it. Both
-  // values ease to each new placement on the queue-shift clock.
-  const stackShift = stack?.shift ?? 0;
-  const stackScale = stack?.scale ?? 1;
-  const stackY = useSharedValue(stackShift);
-  const stackS = useSharedValue(stackScale);
-
   // Toward the anchored edge: up for a top toast, down for a bottom one.
-  //
-  // Declared before the gesture chain on purpose, as are the flags below. The
-  // Reanimated Babel plugin captures each callback's closure at the
-  // `.onUpdate()` call site, and block-scoping lowers these `const`s to `var`s;
-  // read after that point they are `undefined`, every comparison becomes NaN,
-  // and the elastic-resistance branch silently never runs.
   const edgeSign = atTop ? -1 : 1;
   // Which way a swipe may dismiss. By default: sideways toward the reading
   // end (right, or left in a right-to-left layout), and toward the toast's own
-  // edge. Same closure reason again for declaring them here.
+  // edge.
   const dismissible = toast.dismissible !== false;
   // A Material snackbar is swiped sideways, either way, as Material 3 has it;
   // everything else toward its edge, and toward the end of the line.
@@ -323,11 +323,6 @@ export const ToastBar = React.memo(function ToastBar({
   const allowEdge = directions.includes(atTop ? 'up' : 'down');
   const allowAway = directions.includes(atTop ? 'down' : 'up');
 
-  // Travel always points away from the stack's anchor: a top-anchored toast
-  // enters from above, a bottom-anchored one rises from below. rht does this
-  // with a sign flip threaded through three separate calculations; inverting
-  // once here keeps it honest.
-  const direction = (atTop ? -1 : 1) * (reverseOrder ? -1 : 1);
   // A toast pushed out of the visible slots by newer ones leaves like a
   // dismissed one, and enters again when it returns.
   const isVisible = toast.visible && !toast.queued;
@@ -342,150 +337,10 @@ export const ToastBar = React.memo(function ToastBar({
       ? 'flex-end'
       : 'center';
 
-  // Drives `presence` from the store's `visible` flag. The exit therefore plays
-  // during the store's exit window, while the toast is still mounted — rather
-  // than in an `exiting` builder after removal, which held an empty material on
-  // screen for the whole window and then shrank it a second time.
-  //
-  // `fling` is read here, in the effect, never during render: Reanimated warns
-  // (and may tear) when a shared value is read while React is rendering.
-  //
-  // `contentSettled` hands the content's opacity back to React once the enter
-  // finishes; see `contentStyle` below for why.
-  const [contentSettled, setContentSettled] = React.useState(false);
-  const wasVisible = React.useRef(isVisible);
-  React.useEffect(() => {
-    const revived = isVisible && !wasVisible.current;
-    wasVisible.current = isVisible;
-    if (isVisible) {
-      // Brought back by id while it left (a swiped-away loading toast whose
-      // promise settled within the exit): the swipe carried it off screen and
-      // the offset is kept through the exit, so it would come back out there,
-      // announced and felt but never seen. It enters from home instead.
-      if (revived) {
-        cancelAnimation(dragX);
-        cancelAnimation(dragY);
-        dragX.value = 0;
-        dragY.value = 0;
-        fling.value = 0;
-      }
-      presence.value = withTiming(
-        1,
-        { duration: motion.enter, easing: motion.enterEasing },
-        (finished) => {
-          if (finished) runOnJS(setContentSettled)(true);
-        },
-      );
-    } else {
-      setContentSettled(false);
-      presence.value = withTiming(0, {
-        duration: exitDurationFor(motion, fling.value),
-        easing: motion.exitEasing,
-      });
-    }
-  }, [isVisible, motion, presence, fling]);
+  const originX = align === 'flex-start' ? 'left' : align === 'flex-end' ? 'right' : 'center';
 
-  React.useEffect(() => {
-    const config = { duration: motion.queueShift, easing: motion.enterEasing };
-    stackY.value = withTiming(stackShift, config);
-    stackS.value = withTiming(stackScale, config);
-  }, [stackShift, stackScale, motion.queueShift, motion.enterEasing, stackY, stackS]);
-
-  /**
-   * TRANSFORM ONLY. No opacity here.
-   *
-   * This view is an ancestor of the glass material, and a Liquid Glass view
-   * stops rendering at all when cumulative opacity on it or an ancestor reaches
-   * zero. The fade therefore lives on `contentStyle` below, inside the glass.
-   */
-  const transformStyle = useAnimatedStyle(() => {
-    // Enter and exit travel differently on purpose (see MotionConfig), so the
-    // far end of the motion depends on which way it is going.
-    const travel = isVisible ? motion.enterTranslate : motion.exitTranslate;
-    const from = isVisible ? motion.enterScale : motion.exitScale;
-    const p = presence.value;
-
-    return {
-      transform: [
-        // The drag is horizontal, so it moves the toast horizontally. It was
-        // previously applied to translateY, which slid the toast up and down
-        // under a sideways finger.
-        //
-        // Not reset on dismissal either: a swiped toast is carried off screen
-        // by the release handler, and zeroing the offset here snapped it back
-        // to the centre for the length of the exit.
-        { translateX: dragX.value },
-        { translateY: direction * height.value * travel * (1 - p) + dragY.value + stackY.value },
-        // No tilt under the finger: iOS's own banners slide flat.
-        { scale: (from + (1 - from) * p) * stackS.value },
-      ],
-    };
-  });
-
-  // The icon's own entrance, on its own clock: it pops after the toast has
-  // started to settle, and again whenever the type changes in place.
-  const iconPop = useSharedValue(reduceMotion ? 1 : 0);
-  const { iconPop: iconPopMs, iconPopDelay, iconEasing } = motion;
-  const toastType = toast.type;
-  // Primitives rather than `motion`: the Toaster builds a new theme object every
-  // render, which would restart the pop on every unrelated state change.
-  const [iconSettled, setIconSettled] = React.useState(reduceMotion);
-  React.useEffect(() => {
-    if (reduceMotion) {
-      iconPop.value = 1;
-      setIconSettled(true);
-      return;
-    }
-    // The exit fades the whole content; replaying the pop under it would be noise.
-    if (!isVisible) return;
-    setIconSettled(false);
-    iconPop.value = 0;
-    iconPop.value = withDelay(
-      iconPopDelay,
-      withTiming(1, { duration: iconPopMs, easing: iconEasing }, (finished) => {
-        if (finished) runOnJS(setIconSettled)(true);
-      }),
-    );
-  }, [isVisible, toastType, reduceMotion, iconPopMs, iconPopDelay, iconEasing, iconPop]);
-
-  // Opacity is safe here, unlike on `transformStyle`: this wrapper sits inside
-  // the content, not above the glass. Clamped because the easing overshoots.
-  const iconPopStyle = useAnimatedStyle(() => ({
-    opacity: Math.min(Math.max(iconPop.value, 0), 1),
-    transform: [{ scale: ICON_POP_FROM_SCALE + (1 - ICON_POP_FROM_SCALE) * iconPop.value }],
-  }));
-
-  // Clamped because the enter curve overshoots: content may not exceed full
-  // opacity while the material settles.
-  //
-  // Applied only while an enter or exit is running. React rendered this view
-  // with the style's first value, opacity 0, and on Android (Reanimated 4.5 on
-  // Fabric) a later commit could put that value back after the animation had
-  // finished: a promise toast that had been loading for a few seconds resolved
-  // to an empty pill, its text laid out but drawn at opacity 0. With the style
-  // removed once settled, React's props carry the settled state themselves.
-  // The icon pop's style is handed back the same way.
-  const contentStyle = useAnimatedStyle(() => ({
-    opacity: Math.min(Math.max(presence.value, 0), 1),
-  }));
-
-  /**
-   * Drag physics.
-   *
-   * Two details worth keeping. Dragging *against* the toast's dismissal
-   * direction resists elastically rather than dismissing — a top-anchored toast
-   * dragged upward is pushing it back toward where it came from, and letting
-   * that count as a dismiss makes the gesture feel broken. And the fling velocity
-   * is retained so the exit can be shortened in proportion: a hard throw should
-   * not sit through the full 400ms deceleration after the finger has already let
-   * go.
-   */
-  // The gesture must survive re-renders. Touching a toast pauses the queue and
-  // the pan activating cancels that press, and each of those re-renders the
-  // bar; a fresh `Gesture.Pan()` per render was re-attached mid-drag, which on
-  // Android cancelled the drag and snapped the toast back. So the gesture is
-  // memoized on stable inputs, and the dismissal goes through a ref because
-  // the Toaster passes a new `onDismiss` on every render.
+  // The dismissal goes through a ref because the Toaster passes a new
+  // `onDismiss` on every render.
   const onDismissRef = React.useRef(onDismiss);
   React.useLayoutEffect(() => {
     onDismissRef.current = onDismiss;
@@ -494,107 +349,39 @@ export const ToastBar = React.memo(function ToastBar({
   const swipeAway = React.useCallback(() => {
     onDismissRef.current(toastId, 'swipe');
   }, [toastId]);
+  const tick = React.useCallback(() => {
+    triggerSelectionHaptic();
+  }, []);
 
-  const exitMs = motion.exit;
-  const { exitEasing, enterEasing } = motion;
+  const hidden = index > 0 && !stackExpanded;
+  const motionState = useToastMotion({
+    id: toastId,
+    isVisible,
+    motion,
+    anchor,
+    reverseOrder,
+    reduceMotion,
+    index,
+    aheadIds,
+    heights,
+    expand,
+    gap,
+    peek,
+    hidden,
+    panThreshold,
+    dismissible,
+    allowRight,
+    allowLeft,
+    allowEdge,
+    allowAway,
+    edgeSign,
+    onSwipe: swipeAway,
+    onThreshold: selectionHaptics ? tick : undefined,
+  });
+  const { contentSettled, tuckSettled, popIcon } = motionState;
 
-  const pan = React.useMemo(
-    () =>
-      Gesture.Pan()
-        .enabled(panThreshold > 0 && dismissible)
-        // On Android a native ScrollView behind the toast also bids for the
-        // drag, and it activates at the system touch slop (8dp). A 12dp
-        // threshold lost every vertical race there, so a swipe up or down
-        // scrolled the screen instead. 6dp claims the drag first; it is still
-        // well beyond the jitter of a tap.
-        .activeOffsetX(Platform.OS === 'android' ? [-ANDROID_SLOP, ANDROID_SLOP] : [-12, 12])
-        .activeOffsetY(Platform.OS === 'android' ? [-ANDROID_SLOP, ANDROID_SLOP] : [-12, 12])
-        .onStart(() => {
-          dragAxis.value = 0;
-        })
-        .onUpdate((event) => {
-          // The drag locks to whichever axis it starts along, so a sideways
-          // swipe never drifts vertically and a flick up never slides sideways.
-          // It locks only once the finger has moved: on Android the first
-          // update can arrive with no movement on either axis, and 0 >= 0
-          // locked every drag sideways, so a vertical swipe was judged as a
-          // horizontal one of 0 (found with an on-device gesture log).
-          if (dragAxis.value === 0) {
-            const ax = Math.abs(event.translationX ?? 0);
-            const ay = Math.abs(event.translationY ?? 0);
-            if (Math.max(ax, ay) < 2) return;
-            dragAxis.value = ax >= ay ? 1 : 2;
-          }
-          if (dragAxis.value === 1) {
-            dragX.value = resistUnless(event.translationX, allowRight, allowLeft);
-          } else {
-            dragY.value = resistUnless(event.translationY, edgeSign > 0 ? allowEdge : allowAway, edgeSign > 0 ? allowAway : allowEdge);
-          }
-        })
-        .onEnd((event) => {
-          // A fast flick on Android can activate and end with no update in
-          // between, so no axis was ever chosen; a device probe saw a 55dp
-          // flick up snap back as a sideways drag of 0. Choose it from the
-          // release instead.
-          if (dragAxis.value === 0) {
-            dragAxis.value = Math.abs(event.translationX ?? 0) >= Math.abs(event.translationY ?? 0) ? 1 : 2;
-          }
-          if (dragAxis.value === 2) {
-            // A toast is short, so the vertical distance is shorter too: about
-            // two thirds of its own height, or a flick in an allowed direction.
-            const travel = resistUnless(event.translationY, edgeSign > 0 ? allowEdge : allowAway, edgeSign > 0 ? allowAway : allowEdge);
-            dragY.value = travel;
-            const sign = Math.sign(travel || event.velocityY);
-            const allowed = sign === edgeSign ? allowEdge : allowAway;
-            const farEnough = allowed && Math.abs(travel) > Math.min(panThreshold, 44);
-            const fastEnough = allowed && event.velocityY * sign > 600;
-            fling.value = Math.abs(event.velocityY);
-            if (farEnough || fastEnough) {
-              const speed = Math.min(Math.abs(event.velocityY) / 1800, 1);
-              dragY.value = withTiming(travel + sign * (height.value + 160), {
-                duration: exitMs * (1 - 0.25 * speed),
-                easing: exitEasing,
-              });
-              runOnJS(swipeAway)();
-            } else {
-              // Back home on a spring that carries the finger's speed, as
-              // UIKit settles a dragged view, rather than on a fixed curve.
-              dragY.value = withSpring(0, { ...SNAP_BACK, velocity: event.velocityY });
-            }
-            return;
-          }
-
-          // Judged on the release event's own translation, not the last
-          // update's. A quick swipe can deliver only a few updates before the
-          // finger lifts (on Android, three updates reached 18px of a 135px
-          // swipe), and reading `dragX` dismissed nothing and snapped it back.
-          const travel = resistUnless(event.translationX, allowRight, allowLeft);
-          dragX.value = travel;
-          const sign = Math.sign(travel || event.velocityX);
-          const allowed = sign > 0 ? allowRight : allowLeft;
-          const farEnough = allowed && Math.abs(travel) > panThreshold;
-          const fastEnough = allowed && Math.abs(event.velocityX) > 900 && Math.sign(event.velocityX) === sign;
-
-          fling.value = Math.abs(event.velocityX);
-
-          if (farEnough || fastEnough) {
-            // Carry the toast off screen from where the finger left it.
-            // Assigned directly, the 500px jump happened in a single frame, so
-            // a swiped toast teleported instead of leaving.
-            const speed = Math.min(Math.abs(event.velocityX) / 1800, 1);
-            dragX.value = withTiming(
-              travel + (sign || 1) * 500,
-              { duration: exitMs * (1 - 0.25 * speed), easing: exitEasing },
-            );
-            // Gesture callbacks run on the UI thread; the dismissal lives in
-            // the JS store, so it has to hop threads explicitly.
-            runOnJS(swipeAway)();
-          } else {
-            dragX.value = withSpring(0, { ...SNAP_BACK, velocity: event.velocityX });
-          }
-        }),
-    [panThreshold, dismissible, allowRight, allowLeft, allowEdge, allowAway, dragX, dragY, dragAxis, edgeSign, height, fling, exitMs, exitEasing, enterEasing, swipeAway],
-  );
+  const toastType = toast.type;
+  React.useEffect(() => popIcon(toastType), [popIcon, toastType]);
 
   // A per-toast `style.borderRadius` wins over the token, same as for the
   // wrapper it is applied to.
@@ -688,7 +475,7 @@ export const ToastBar = React.memo(function ToastBar({
     />
   ) : !showIcon ? null : (
     <Animated.View
-      style={[styles.icon, toast.iconStyle, slotStyle('icon') as StyleProp<ViewStyle>, iconSettled ? null : iconPopStyle]}
+      style={[styles.icon, toast.iconStyle, slotStyle('icon') as StyleProp<ViewStyle>, motionState.iconStyle]}
       {...slotClass('icon')}
     >
       {glyph}
@@ -717,13 +504,15 @@ export const ToastBar = React.memo(function ToastBar({
   const handlePressIn = React.useCallback(() => {
     if (pressed.current) return;
     pressed.current = true;
+    motionState.pressIn();
     pauseRef.current.onPressIn();
-  }, []);
+  }, [motionState.pressIn]);
   const handlePressOut = React.useCallback(() => {
     if (!pressed.current) return;
     pressed.current = false;
+    motionState.pressOut();
     pauseRef.current.onPressOut();
-  }, []);
+  }, [motionState.pressOut]);
   React.useEffect(() => handlePressOut, [handlePressOut]);
   const hasButtons = closeable || toast.action !== undefined || toast.cancel !== undefined || expandable !== undefined;
   // Errors interrupt; everything else queues politely. This is the one place
@@ -1000,9 +789,7 @@ export const ToastBar = React.memo(function ToastBar({
 
   const expandedContent =
     expandable && expanded ? (
-      <Animated.View
-        entering={reduceMotion ? undefined : FadeIn.duration(220)}
-        exiting={reduceMotion ? undefined : FadeOut.duration(160)}
+      <View
         style={[styles.expanded, { borderTopColor: withAlpha(theme.color, 0.12) }, slotStyle('expanded') as StyleProp<ViewStyle>]}
         {...slotClass('expanded')}
       >
@@ -1016,7 +803,7 @@ export const ToastBar = React.memo(function ToastBar({
         ) : (
           expandable.content
         )}
-      </Animated.View>
+      </View>
     ) : null;
 
   const builtIn = expandable ? (
@@ -1030,6 +817,21 @@ export const ToastBar = React.memo(function ToastBar({
 
   const content = children ? children({ icon: defaultIcon, message, description }) : builtIn;
 
+
+  // A tap on a collapsed stack fans it out and does nothing else.
+  const onPress =
+    toast.onPress || tapToDismiss || onStackPress
+      ? () => {
+          if (onStackPress?.()) return;
+          if (toast.onPress) {
+            // A notification that opens something leaves once it has.
+            toast.onPress();
+            onDismiss(toast.id, 'tap');
+          } else if (tapToDismiss) {
+            onDismiss(toast.id, 'tap');
+          }
+        }
+      : undefined;
 
   const surface = (
     <GlassSurface
@@ -1054,146 +856,103 @@ export const ToastBar = React.memo(function ToastBar({
       visible={isVisible}
       colorScheme={colorScheme}
       enterDuration={motion.enter}
-      exitDuration={motion.exit}
+      exitDuration={motionState.exitMsFor()}
       style={StyleSheet.absoluteFill}
     />
   );
 
+  // The surface hangs from the anchored edge at the stack's height for this
+  // toast, which may be taller or shorter than the toast itself.
+  const layer = (
+    <Animated.View
+      pointerEvents="none"
+      style={[
+        styles.layer,
+        anchor === 'bottom' ? styles.layerBottom : styles.layerTop,
+        motionState.layerStyle,
+        // Off Liquid Glass, the surface takes the content's fade, handed back
+        // once settled for the same reason as the content's.
+        onLiquidGlass || contentSettled ? null : motionState.contentStyle,
+      ]}
+    >
+      {surface}
+    </Animated.View>
+  );
+
   return (
-    <GestureDetector gesture={pan}>
+    <GestureDetector gesture={motionState.pan}>
       <Animated.View
-        // The sibling push. When a toast above is dismissed or a new one
-        // arrives, everything below glides instead of jumping. This replaces
-        // react-hot-toast's measured-offset arithmetic entirely.
-        layout={LinearTransition.duration(motion.queueShift).easing(
-          motion.enterEasing,
-        )}
-        // In a stack the front toast draws over the ones tucked behind it.
-        style={[styles.wrapper, { alignItems: align }, stack && { zIndex: 100 - stack.depth }]}
+        style={[
+          frame ?? styles.wrapper,
+          { alignItems: align, transformOrigin: `${originX} ${anchor === 'bottom' ? 'bottom' : 'top'}` },
+          // The front toast draws over the ones tucked behind it.
+          zIndex === undefined ? null : { zIndex },
+          motionState.transformStyle,
+        ]}
       >
-        <Animated.View
-          style={[
-            styles.wrapper,
-            { alignItems: align },
-            // Scaled about the edge that peeks out, so it stays where the stack put it.
-            stack && { transformOrigin: atTop ? 'bottom' : 'top' },
-            transformStyle,
-          ]}
+        <Pressable
+          onPressIn={handlePressIn}
+          onPressOut={handlePressOut}
+          onPress={onPress}
+          accessibilityLiveRegion={!announce ? 'none' : assertive ? 'assertive' : 'polite'}
+          // One accessibility element reads the toast as a single alert, but
+          // on iOS it also hides everything inside it: VoiceOver could not
+          // reach an Undo or close button. Toasts with buttons stay
+          // ungrouped, so the message and each button are reachable.
+          accessible={!hasButtons}
+          accessibilityRole={hasButtons ? undefined : 'alert'}
+          accessibilityLabel={hasButtons ? undefined : (toast.accessibilityLabel ?? spokenText)}
+          accessibilityHint={
+            // What happens, not how: VoiceOver already says how to activate.
+            toast.onPress ? 'Opens the message' : tapToDismiss && !hasButtons ? 'Dismisses the message' : undefined
+          }
+          style={[styles.pressable, { alignItems: align }]}
+          // The natural height: nothing above this view clamps it.
+          onLayout={(event) => motionState.measure(event.nativeEvent.layout.height)}
         >
-          <Pressable
-            onPressIn={handlePressIn}
-            onPressOut={handlePressOut}
-            onPress={
-              toast.onPress
-                ? () => {
-                    // A notification that opens something leaves once it has.
-                    toast.onPress!();
-                    onDismiss(toast.id, 'tap');
-                  }
-                : tapToDismiss
-                  ? () => onDismiss(toast.id, 'tap')
-                  : undefined
-            }
-            accessibilityLiveRegion={!announce ? 'none' : assertive ? 'assertive' : 'polite'}
-            // One accessibility element reads the toast as a single alert, but
-            // on iOS it also hides everything inside it: VoiceOver could not
-            // reach an Undo or close button. Toasts with buttons stay
-            // ungrouped, so the message and each button are reachable.
-            accessible={!hasButtons}
-            accessibilityRole={hasButtons ? undefined : 'alert'}
-            accessibilityLabel={
-              hasButtons ? undefined : (toast.accessibilityLabel ?? spokenText)
-            }
-            accessibilityHint={
-              // What happens, not how: VoiceOver already says how to activate.
-              toast.onPress ? 'Opens the message' : tapToDismiss && !hasButtons ? 'Dismisses the message' : undefined
-            }
-            style={[styles.pressable, { alignItems: align }]}
-            onLayout={(event) => {
-              height.value = event.nativeEvent.layout.height;
-              onMeasure?.(toast.id, event.nativeEvent.layout.height);
-            }}
+          <View
+            style={[
+              styles.surfaceWrap,
+              // Unstyled leaves the padding and corners out altogether rather
+              // than zeroing them, so classes on the toast can set them.
+              unstyled
+                ? { maxWidth: theme.maxWidth, gap: theme.gap }
+                : {
+                    borderRadius: surfaceRadius,
+                    // iOS renders a continuous corner curve as one smooth arc
+                    // across adjoining corners; a plain borderRadius leaves a
+                    // visible crease where they meet.
+                    borderCurve: 'continuous',
+                    paddingVertical: theme.paddingVertical,
+                    paddingHorizontal: theme.paddingHorizontal,
+                    maxWidth: theme.maxWidth,
+                    gap: theme.gap,
+                  },
+              // A snackbar, banner or card stretches to the stack's width.
+              theme.fill && styles.fill,
+              // A banner reaches under the status bar or home indicator.
+              !unstyled && edgeInset > 0 && (atTop ? { paddingTop: theme.paddingVertical + edgeInset } : { paddingBottom: theme.paddingVertical + edgeInset }),
+              // Applied last so a consumer's `style` can override any token,
+              // which is the precedence the store's merge already assumes.
+              toast.style,
+              slotStyle('toast') as StyleProp<ViewStyle>,
+            ]}
+            {...slotClass('toast')}
           >
+            {unstyled ? null : layer}
             <Animated.View
-              // The surface glides to a new size when its content changes (a
-              // loading toast becoming its outcome, details opening, a message
-              // updated) instead of jumping. Its place in the stack is the
-              // wrapper's to animate; this only moves within it.
-              layout={reduceMotion ? undefined : LinearTransition.duration(motion.queueShift).easing(motion.enterEasing)}
-              style={[
-                styles.surfaceWrap,
-                // Unstyled leaves the padding and corners out altogether rather
-                // than zeroing them, so classes on the toast can set them.
-                unstyled
-                  ? { maxWidth: theme.maxWidth, gap: theme.gap }
-                  : {
-                      borderRadius: surfaceRadius,
-                      // iOS renders a continuous corner curve as one smooth arc
-                      // across adjoining corners; a plain borderRadius leaves a
-                      // visible crease where they meet.
-                      borderCurve: 'continuous',
-                      paddingVertical: theme.paddingVertical,
-                      paddingHorizontal: theme.paddingHorizontal,
-                      maxWidth: theme.maxWidth,
-                      gap: theme.gap,
-                    },
-                // A snackbar, banner or card stretches to the stack's width.
-                theme.fill && styles.fill,
-                // A banner reaches under the status bar or home indicator.
-                !unstyled && edgeInset > 0 && (atTop ? { paddingTop: theme.paddingVertical + edgeInset } : { paddingBottom: theme.paddingVertical + edgeInset }),
-                // Applied last so a consumer's `style` can override any token,
-                // which is the precedence the store's merge already assumes.
-                toast.style,
-                slotStyle('toast') as StyleProp<ViewStyle>,
-              ]}
-              {...slotClass('toast')}
+              style={[styles.content, contentSettled ? null : motionState.contentStyle, tuckSettled && styles.tucked]}
+              importantForAccessibility={hidden ? 'no-hide-descendants' : undefined}
+              accessibilityElementsHidden={hidden}
             >
-              {unstyled ? null : onLiquidGlass ? (
-                surface
-              ) : (
-                // Off Liquid Glass, the surface takes the content's fade, handed
-                // back once settled for the same reason as the content's.
-                <Animated.View
-                  pointerEvents="none"
-                  style={[StyleSheet.absoluteFill, contentSettled ? null : contentStyle]}
-                >
-                  {surface}
-                </Animated.View>
-              )}
-              <Animated.View
-                style={[styles.content, contentSettled ? null : contentStyle, stack?.hidden && styles.tucked]}
-                importantForAccessibility={stack?.hidden ? 'no-hide-descendants' : undefined}
-                accessibilityElementsHidden={stack?.hidden}
-              >
-                {content}
-              </Animated.View>
+              {content}
             </Animated.View>
-          </Pressable>
-        </Animated.View>
+          </View>
+        </Pressable>
       </Animated.View>
     </GestureDetector>
   );
 });
-
-/**
- * Drag offset for a raw translation on one axis. A drag toward a direction
- * that does not dismiss resists elastically, so it never travels far enough to.
- */
-function resistUnless(raw: number, allowPositive: boolean, allowNegative: boolean): number {
-  'worklet';
-  const allowed = raw >= 0 ? allowPositive : allowNegative;
-  return allowed ? raw : raw * 0.35 * (1 / (1 + Math.abs(raw) * 0.02));
-}
-
-/**
- * Exit duration, shortened in proportion to the fling that caused it so the
- * toast keeps up with the gesture instead of drifting. 1800px/s is roughly a
- * deliberate flick and takes the full 25% off; nothing can take more.
- */
-export function exitDurationFor(motion: ToastTheme['motion'], fling: number): number {
-  const speed = Math.min(Math.abs(fling) / 1800, 1);
-  return motion.exit * (1 - 0.25 * speed);
-}
 
 /** Best-effort label extraction so iOS has something to announce. */
 function extractText(node: React.ReactNode): string | undefined {
@@ -1222,6 +981,18 @@ const styles = StyleSheet.create({
     // clipping here would cut the glass rim and any GlassContainer merge.
     flexDirection: 'row',
     alignItems: 'center',
+  },
+  // The surface hangs from the anchored edge; its height is animated.
+  layer: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+  },
+  layerTop: {
+    top: 0,
+  },
+  layerBottom: {
+    bottom: 0,
   },
   content: {
     flexShrink: 1,
