@@ -11,7 +11,7 @@
 #
 # Output dir gets:
 #   screenshots/        Maestro screenshots (perf-*, stress-*)
-#   stack-stress.mp4    screen recording around stack-stress.yaml
+#   stack-stress.mp4    screen recording around stack-stress.yaml (not with SKIP_RECORD=1)
 #   perf-console.log    raw `log stream` lines from the app process
 #   perf-lines.jsonl    just the `[perf] {json}` lines, one per scenario
 #   perf-summary.txt    scenario + the one-line result, from perf-lines.jsonl
@@ -66,13 +66,19 @@ status=0
 (cd "$OUT/screenshots" && maestro --device "$UDID" test "$FLOWS/perf.yaml" >"$OUT/maestro-perf.log" 2>&1) || status=$?
 
 xcrun simctl terminate "$UDID" "$APP_ID" 2>/dev/null || true
-xcrun simctl io "$UDID" recordVideo --codec=h264 --force "$OUT/stack-stress.mp4" &
-RECORDER=$!
-sleep 2
+# SKIP_RECORD=1 leaves recording to the caller (a device panel that records itself).
+RECORDER=
+if [ "${SKIP_RECORD:-0}" != 1 ]; then
+  xcrun simctl io "$UDID" recordVideo --codec=h264 --force "$OUT/stack-stress.mp4" &
+  RECORDER=$!
+  sleep 2
+fi
 (cd "$OUT/screenshots" && maestro --device "$UDID" test "$FLOWS/stack-stress.yaml" >"$OUT/maestro-stack-stress.log" 2>&1) || status=$?
-sleep 2
-kill -INT "$RECORDER" 2>/dev/null || true
-wait "$RECORDER" 2>/dev/null || true
+if [ -n "$RECORDER" ]; then
+  sleep 2
+  kill -INT "$RECORDER" 2>/dev/null || true
+  wait "$RECORDER" 2>/dev/null || true
+fi
 
 cleanup
 trap - EXIT

@@ -173,6 +173,24 @@ export const scenarios: Scenario[] = [
     },
   },
   {
+    // A scenario both engines run the same way, so before/after builds compare
+    // like for like: three toasts (no queue involved), the middle one
+    // dismissed, then the front one, then one more arrives. Every step moves
+    // the others.
+    id: 'reflow',
+    title: 'Reflow',
+    windowMs: 3000,
+    run: () => {
+      const ids: string[] = [];
+      for (let i = 1; i <= 3; i += 1) {
+        after((i - 1) * 40, () => ids.push(toast(`Item ${i} added to cart`, { duration: HOLD })));
+      }
+      after(700, () => toast.dismiss(ids[1]));
+      after(1300, () => toast.dismiss(ids[2]));
+      after(1900, () => toast('Item 4 added to cart', { duration: HOLD }));
+    },
+  },
+  {
     // The toast enters on the UI thread; blocking JS 120 ms later must not
     // stall it. JS frames show the 500 ms hole, UI frames must not.
     id: 'block-js',
