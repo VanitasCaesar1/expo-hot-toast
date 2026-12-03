@@ -25,9 +25,26 @@ Initial release.
   it.
 - **`richColors`**: success and error toasts take an outcome palette (fill,
   border, text, and a glass tint), themeable under `theme.rich`.
-- **`<Toaster stacked>`**: toasts collapse into a deck behind the newest and fan
-  out while pressed. Stays expanded under a screen reader and with
-  `reverseOrder`.
+- **A stack by default.** Toasts collapse into a deck behind the newest one; the
+  toasts behind take the front toast's size and their text fades. A tap fans
+  the deck out (it does not also press or dismiss the toast) and it folds back
+  2.5 s after the last touch. `stacked={false}` gives a list. A screen reader
+  always gets the list.
+- **Newest in front.** In a burst the newest toasts show; an older short-lived
+  toast pushed past `visibleToasts` is dismissed with reason `'overflow'`, while
+  loading, persistent and action toasts wait and come back. Material shows one
+  snackbar at a time.
+- **One placement per toast, on the UI thread.** Toasts are positioned
+  absolutely from measured heights; no flex reflow and no layout animations. A
+  dismissed toast leaves from where it is while the others close the gap at
+  once, and a toast appears only once it has been measured.
+- **Motion that follows the platform**: toasts arrive from their edge at 0.96
+  scale and leave in about 70% of the time on an accelerating curve; stack
+  shifts and fan-out use a spring without bounce; a pressed toast sinks to 0.97;
+  a swipe carries the toast off without a scale-down, with a haptic tick at the
+  dismiss threshold. react-hot-toast's exact motion is `animation="hot"`.
+- **`npm run bench`**: a benchmark of the Toaster's work per scenario, with a
+  baseline.
 - **Swipe toward the edge to dismiss**, as well as sideways.
 - **`haptics`** on the Toaster and per toast, to turn the success and error
   haptics off.
