@@ -184,7 +184,6 @@ function createToast(
     duration:
       typeof requestedDuration === 'number' ? requestedDuration : undefined,
     resolvedPosition: (opts?.position ?? 'top-center') as ToastPosition,
-    depth: 0,
     pauseDuration: 0,
     createdAt: Date.now(),
     visible: true,
@@ -236,7 +235,7 @@ function dedupe(opts: ToastOptions | undefined): string | null {
   dispatch(
     {
       type: ActionType.UPDATE_TOAST,
-      toast: { id: hit, count: (live.count ?? 1) + 1, restartedAt: now, pauseAtRestart: live.pauseDuration },
+      toast: { id: hit, count: (live.count ?? 1) + 1, restartedAt: now, pauseAtRestart: getState(toasterId).pauseCredit[hit] ?? 0 },
     },
     toasterId,
   );
@@ -312,7 +311,6 @@ function createToastAPI(): ToastAPI {
     // otherwise be measured from when the loading toast first showed.
     if (duration !== undefined || (changes.type !== undefined && changes.type !== current?.type)) {
       patch.createdAt = Date.now();
-      patch.pauseDuration = 0;
     }
     if (changes.progress !== undefined) applyOwnProgress(id, changes.progress);
     dispatch({ type: ActionType.UPDATE_TOAST, toast: patch }, toasterId);

@@ -297,18 +297,16 @@ export interface Toast extends Omit<ToastOptions, 'duration' | 'id' | 'icon'> {
   duration?: number;
   /** Original symbolic request, kept for the settings/Toaster layers. */
   durationPreset?: DurationPreset;
-  /** Accumulated milliseconds spent paused. Timers re-derive from this. */
+  /** Always 0. Pause credit lives in `ToasterState.pauseCredit`, keyed by id. */
   pauseDuration: number;
   /** Effective position once the Toaster default has been applied. */
   resolvedPosition: ToastPosition;
-  /** Index within its position stack, front of the stack being 0. */
-  depth: number;
   createdAt: number;
   /** How many identical calls (by `dedupeKey`) this toast stands for. */
   count?: number;
   /** When a repeat by `dedupeKey` last started this toast's time over. */
   restartedAt?: number;
-  /** Its `pauseDuration` then; pauses before the restart no longer count. */
+  /** Its pause credit then; pauses before the restart no longer count. */
   pauseAtRestart?: number;
 
   visible: boolean;

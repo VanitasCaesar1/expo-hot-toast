@@ -146,10 +146,13 @@ export function useToaster({
       }),
     [state.toasts, defaultPosition, placed],
   );
-  // The same for the depth stamped on each visible toast below.
-  const deep = useRef(new WeakMap<Toast, Map<number, Toast>>()).current;
+  // The `queued` copy of a toast, cached so its identity is stable.
+  const queuedCopies = useRef(new WeakMap<Toast, Toast>()).current;
 
   const { pausedAt } = state;
+  // Read by the timer maths, which runs outside render.
+  const creditRef = useRef(state.pauseCredit);
+  creditRef.current = state.pauseCredit;
 
   useEffect(() => {
     const patch: Record<string, unknown> = {};
@@ -244,7 +247,7 @@ export function useToaster({
             // gone from the screen at this point, and by construction this runs
             // once per dismissal, so consumers do not have to de-duplicate.
             t.onDismiss?.(t.id, t.dismissReason ?? 'programmatic');
-          }, t.removeDelay ?? exitDuration);
+          }, t.removeDelay ?? t.theme?.motion?.exit ?? exitDuration);
           removalTimers.set(t.id, timer);
         }
       } else {
@@ -277,13 +280,10 @@ export function useToaster({
   /**
    * Split visible from pending, per position.
    *
-   * Promotion is deliberately implicit. `toasts` is recomputed as a slice of the
-   * live list on every render, so removing a dismissed toast automatically
-   * promotes the next one into the freed slot — no imperative promotion step to
-   * get wrong, and nothing to desynchronise.
-   *
-   * `depth` is assigned here, the toast's place counted from the front, because
-   * it is only knowable after the limit has been applied.
+   * Promotion is deliberately implicit. The split is recomputed from the live
+   * list on every render, so removing a dismissed toast automatically brings
+   * the newest waiting one back into the freed place. `visible` keeps the
+   * store's order: index 0 is the newest, the front of the stack.
    */
   /**
    * When each toast was pushed back out of the visible slots (by a toast that
@@ -298,25 +298,17 @@ export function useToaster({
   const { visible, pending } = useMemo(() => {
     const cap = state.settings.visibleToasts;
     const now = Date.now();
-    // Depth counts every toast drawn ahead, leaving ones included.
-    const ahead = new Map<string, number>();
     const vis: Toast[] = [];
     const pen: Toast[] = [];
 
-    const stamp = (toast: Toast, depth: number, queued: boolean): Toast => {
-      if (toast.depth === depth && !queued && !toast.queued) return toast;
-      let byDepth = deep.get(toast);
-      if (!byDepth) {
-        byDepth = new Map();
-        deep.set(toast, byDepth);
+    const asQueued = (toast: Toast): Toast => {
+      if (toast.queued) return toast;
+      let out = queuedCopies.get(toast);
+      if (!out) {
+        out = { ...toast, queued: true };
+        queuedCopies.set(toast, out);
       }
-      const key = queued ? -1 - depth : depth;
-      let stamped = byDepth.get(key);
-      if (!stamped) {
-        stamped = { ...toast, depth, queued: queued || undefined };
-        byDepth.set(key, stamped);
-      }
-      return stamped;
+      return out;
     };
 
     // Shapes drawn elsewhere (a HUD, the island, a banner) queue on their own.
@@ -326,7 +318,7 @@ export function useToaster({
       return since !== undefined && now - since < exitDuration;
     };
 
-    // Which live toasts hold a place, slot by slot: the first to arrive.
+    // Which live toasts hold a place, slot by slot: the newest, jumpers first.
     const bySlot = new Map<string, Toast[]>();
     for (const toast of toasts) {
       if (toast.dismissed) continue;
@@ -341,17 +333,13 @@ export function useToaster({
     const arrived: Toast[] = [];
 
     for (const toast of toasts) {
-      const pos = slotOf(toast);
-      const depth = ahead.get(pos) ?? 0;
-
       // A dismissed toast is leaving: it no longer holds a slot, so the next
       // toast moves up at once instead of waiting for the exit to finish. It
       // is still rendered, in place, if it was on screen. One pushed back
       // earlier has already played its exit and stays off screen.
       if (toast.dismissed) {
         if (visibleSince.has(toast.id) || exiting(toast.id)) {
-          vis.push(stamp(toast, depth, false));
-          ahead.set(pos, depth + 1);
+          vis.push(toast);
         }
         continue;
       }
@@ -362,22 +350,21 @@ export function useToaster({
         // running while it waits and it is retired on the tick it returns; and
         // it leaves with an exit rather than vanishing.
         if (visibleSince.delete(toast.id)) displacedAt.set(toast.id, now);
-        if (exiting(toast.id)) vis.push(stamp(toast, depth, true));
+        if (exiting(toast.id)) vis.push(asQueued(toast));
         pen.push(toast);
         continue;
       }
 
-      ahead.set(pos, depth + 1);
       displacedAt.delete(toast.id);
       if (!visibleSince.has(toast.id)) {
         visibleSince.set(toast.id, now);
         // Shown during a pause: the part of it already over was not seen.
         const pausedAt = pausedAtRef.current;
         const running = pausedAt === undefined ? 0 : now - Math.max(pausedAt, toast.createdAt);
-        shownAs.set(toast.id, { createdAt: toast.createdAt, credit: toast.pauseDuration + Math.max(running, 0), stagger: 0 });
+        shownAs.set(toast.id, { createdAt: toast.createdAt, credit: (creditRef.current[toast.id] ?? 0) + Math.max(running, 0), stagger: 0 });
         arrived.push(toast);
       }
-      vis.push(stamp(toast, depth, false));
+      vis.push(toast);
     }
 
     // Toasts that would retire within a stagger of one another are spread
@@ -390,10 +377,10 @@ export function useToaster({
       if (toast.duration === undefined || !Number.isFinite(toast.duration)) continue;
       // Deadlines as the timers will see them: pauses, a replacement by id and
       // earlier staggers all move them.
-      const own = now + remaining(toast, visibleSince, shownAs, motion, now);
+      const own = now + remaining(toast, visibleSince, shownAs, creditRef.current, motion, now);
       const others = vis
         .filter((t) => !unstaggered.has(t.id) && t.id !== toast.id && !t.dismissed && !t.queued && slotOf(t) === slotOf(toast))
-        .map((t) => (t.duration === undefined ? Infinity : now + remaining(t, visibleSince, shownAs, motion, now)))
+        .map((t) => (t.duration === undefined ? Infinity : now + remaining(t, visibleSince, shownAs, creditRef.current, motion, now)))
         .filter(Number.isFinite)
         .sort((a, b) => a - b);
       let extra = 0;
@@ -421,7 +408,7 @@ export function useToaster({
     return { visible: vis, pending: pen };
     // `exitTick` re-runs this once a displaced toast's exit is over.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [toasts, state.settings.visibleToasts, visibleSince, deep, displacedAt, exitDuration, exitTick, motion, shownAs]);
+  }, [toasts, state.settings.visibleToasts, visibleSince, queuedCopies, displacedAt, exitDuration, exitTick, motion, shownAs]);
 
   // Once the earliest displaced toast's exit is over, re-render to drop it.
   useEffect(() => {
@@ -470,7 +457,7 @@ export function useToaster({
         // pending toast has not been seen yet, so it cannot have expired.
         visibleRef.current.forEach((t) => {
           if (!t.visible || t.queued || t.duration === Infinity) return;
-          if (remaining(t, visibleSince, shownAs, motion, now) <= 0) {
+          if (remaining(t, visibleSince, shownAs, creditRef.current, motion, now) <= 0) {
             toast.dismiss(t.id, toasterId, 'timeout');
           }
         });
@@ -494,30 +481,57 @@ export function useToaster({
    *    expire before it is ever seen.
    */
 
+  // Armed timers by toast id, with the instant each fires. A run arms only
+  // toasts that are new or whose deadline moved, and clears only those that
+  // left; a pause clears all, and the resume arms them again.
+  const armed = useRef(new Map<string, { handle: ReturnType<typeof setTimeout>; deadline: number }>()).current;
+
   useEffect(() => {
-    if (pausedAt !== undefined) return;
+    if (pausedAt !== undefined) {
+      armed.forEach((entry) => clearTimeout(entry.handle));
+      armed.clear();
+      return;
+    }
 
     const now = Date.now();
-    const timers = visible
-      .filter((t) => t.visible && !t.queued && t.duration !== Infinity)
-      .map((t) => {
-        const budget = remaining(t, visibleSince, shownAs, motion, now);
+    const wanted = new Set<string>();
+    for (const t of visible) {
+      if (!t.visible || t.queued || t.duration === Infinity) continue;
+      const budget = remaining(t, visibleSince, shownAs, creditRef.current, motion, now);
+      const entry = armed.get(t.id);
 
-        if (budget <= 0) {
-          toast.dismiss(t.id, toasterId, 'timeout');
-          return undefined;
-        }
+      if (budget <= 0) {
+        if (entry) clearTimeout(entry.handle);
+        armed.delete(t.id);
+        toast.dismiss(t.id, toasterId, 'timeout');
+        continue;
+      }
 
-        return setTimeout(() => {
-          toast.dismiss(t.id, toasterId, 'timeout');
-        }, budget);
-      })
-      .filter(Boolean) as ReturnType<typeof setTimeout>[];
+      wanted.add(t.id);
+      const deadline = now + budget;
+      if (entry && entry.deadline === deadline) continue;
+      if (entry) clearTimeout(entry.handle);
+      const handle = setTimeout(() => {
+        armed.delete(t.id);
+        toast.dismiss(t.id, toasterId, 'timeout');
+      }, budget);
+      armed.set(t.id, { handle, deadline });
+    }
 
-    return () => {
-      timers.forEach(clearTimeout);
-    };
-  }, [visible, pausedAt, toasterId, motion, visibleSince, shownAs]);
+    armed.forEach((entry, id) => {
+      if (wanted.has(id)) return;
+      clearTimeout(entry.handle);
+      armed.delete(id);
+    });
+  }, [visible, pausedAt, toasterId, motion, visibleSince, shownAs, armed]);
+
+  useEffect(
+    () => () => {
+      armed.forEach((entry) => clearTimeout(entry.handle));
+      armed.clear();
+    },
+    [armed],
+  );
 
   // Memoized so `handlers` is as stable as the functions it wraps.
   const handlers = useMemo(() => ({ startPause, endPause }), [startPause, endPause]);
@@ -526,7 +540,7 @@ export function useToaster({
     (t: Toast) => {
       if (t.duration === undefined || !Number.isFinite(t.duration)) return undefined;
       const now = Date.now();
-      const { left, budget } = timing(t, visibleSince, shownAs, motion, now);
+      const { left, budget } = timing(t, visibleSince, shownAs, creditRef.current, motion, now);
       return { endsAt: now + left, total: budget };
     },
     [visibleSince, shownAs, motion],
@@ -556,10 +570,11 @@ function remaining(
   t: Toast,
   visibleSince: Map<string, number>,
   shownAs: Map<string, ShownAs>,
+  credits: Readonly<Record<string, number>>,
   motion: { enter: number },
   now: number,
 ): number {
-  return timing(t, visibleSince, shownAs, motion, now).left;
+  return timing(t, visibleSince, shownAs, credits, motion, now).left;
 }
 
 /** The time a showing toast was given (`budget`), and how much of it is left. */
@@ -567,6 +582,7 @@ function timing(
   t: Toast,
   visibleSince: Map<string, number>,
   shownAs: Map<string, ShownAs>,
+  credits: Readonly<Record<string, number>>,
   motion: { enter: number },
   now: number,
 ): { left: number; budget: number } {
@@ -582,7 +598,7 @@ function timing(
   const before = restarted ? (t.pauseAtRestart ?? 0) : replaced ? 0 : shown.credit;
   const stagger = restarted || replaced ? 0 : shown.stagger;
   const budget = (t.duration ?? 0) + stagger - motion.enter;
-  return { budget, left: budget + t.pauseDuration - before - (now - shownAt(visibleSince, t)) };
+  return { budget, left: budget + (credits[t.id] ?? 0) - before - (now - shownAt(visibleSince, t)) };
 }
 
 /**

@@ -39,12 +39,19 @@ export interface ToasterSettings {
 export interface ToasterState {
   toasts: Toast[];
   settings: ToasterSettings;
+  /** When the current pause began; undefined while running. */
   pausedAt: number | undefined;
+  /**
+   * Milliseconds of pause credited to each toast, by id. Kept here, not on the
+   * toasts, so a pause ending leaves every toast object untouched.
+   */
+  pauseCredit: Readonly<Record<string, number>>;
 }
 
 const defaultToasterState: ToasterState = {
   toasts: [],
   pausedAt: undefined,
+  pauseCredit: {},
   settings: { visibleToasts: 3, maxPending: 10, dropPolicy: 'oldest' },
 };
 
@@ -76,8 +83,8 @@ export type Action =
  * reports `overflow` to `onDismiss`; silently vanishing is the upstream bug.
  *
  * Toasts at or under the visible cap are never touched. Promotion is implicit:
- * `visible` is recomputed as a slice of the live list on every render, so
- * removing a toast automatically promotes the next one into its slot.
+ * the visible set is recomputed from the live list on every render, so
+ * removing a toast automatically brings the next one back.
  */
 function applyDropPolicy(toasts: Toast[], settings: ToasterSettings): Toast[] {
   const capacity = settings.visibleToasts + settings.maxPending;
@@ -96,12 +103,8 @@ function applyDropPolicy(toasts: Toast[], settings: ToasterSettings): Toast[] {
   bySlot.forEach((newestFirst) => {
     const excess = newestFirst.length - capacity;
     if (excess <= 0) return;
-    // The store is newest first, so the end of this list is the toast that has
-    // been there longest: under first come, first shown, one already on
-    // screen. Dropping it keeps the queue moving, and drops nothing unseen.
-    // This list was once reversed, which made 'oldest' drop the newest
-    // arrival: in a burst every new toast was dismissed the moment it
-    // arrived, and the screen showed none of them.
+    // The store is newest first, so the end of this list is the longest
+    // waiting toast: 'oldest' drops it, 'newest' drops the latest arrival.
     const dropped = settings.dropPolicy === 'oldest' ? newestFirst.slice(-excess) : newestFirst.slice(0, excess);
     dropped.forEach((t) => doomed.add(t.id));
   });
@@ -144,19 +147,25 @@ export function jumpsQueue(t: Toast): boolean {
 /**
  * Which of one slot's live toasts are on screen, given `cap` places.
  *
- * First come, first shown: the toasts that arrived first take the places,
- * and the rest wait their turn, so a burst plays in the order it was fired
- * and nothing leaves the screen to come back later. A toast that jumps the
- * queue takes a place at once, and the toast that arrived last among those
- * showing waits for it instead.
+ * Newest in front: toasts that jump the queue take places first, newest
+ * first, then the newest of the rest fill what is left. Older toasts wait,
+ * and come back when a place frees. A toast pushed out by a newer one leaves
+ * through the same exit as a dismissed one.
  *
  * `newestFirst` is in the store's order.
  */
 export function onScreen(newestFirst: Toast[], cap: number): Set<string> {
-  const oldestFirst = [...newestFirst].reverse();
-  const ahead = oldestFirst.filter(jumpsQueue).slice(0, cap);
-  const rest = oldestFirst.filter((t) => !jumpsQueue(t)).slice(0, Math.max(cap - ahead.length, 0));
+  const ahead = newestFirst.filter(jumpsQueue).slice(0, cap);
+  const rest = newestFirst.filter((t) => !jumpsQueue(t)).slice(0, Math.max(cap - ahead.length, 0));
   return new Set([...ahead, ...rest].map((t) => t.id));
+}
+
+/** `credit` without the entries for `ids`, or `credit` itself when none held one. */
+function withoutCredit(credit: Readonly<Record<string, number>>, ids: string[]): Readonly<Record<string, number>> {
+  if (!ids.some((id) => id in credit)) return credit;
+  const next = { ...credit };
+  for (const id of ids) delete next[id];
+  return next;
 }
 
 export function reducer(state: ToasterState, action: Action): ToasterState {
@@ -164,6 +173,7 @@ export function reducer(state: ToasterState, action: Action): ToasterState {
     case ActionType.ADD_TOAST:
       return {
         ...state,
+        pauseCredit: withoutCredit(state.pauseCredit, [action.toast.id]),
         toasts: applyDropPolicy(
           [action.toast, ...state.toasts],
           state.settings,
@@ -173,6 +183,9 @@ export function reducer(state: ToasterState, action: Action): ToasterState {
     case ActionType.UPDATE_TOAST:
       return {
         ...state,
+        // New content (a fresh `createdAt`) starts its pause credit over.
+        pauseCredit:
+          action.toast.createdAt === undefined ? state.pauseCredit : withoutCredit(state.pauseCredit, [action.toast.id!]),
         toasts: state.toasts.map((t) =>
           t.id === action.toast.id ? { ...t, ...action.toast } : t,
         ),
@@ -188,12 +201,14 @@ export function reducer(state: ToasterState, action: Action): ToasterState {
       if (existing?.dismissed && !toast.dismissed) {
         return {
           ...state,
+          pauseCredit: withoutCredit(state.pauseCredit, [toast.id]),
           toasts: applyDropPolicy([{ ...existing, ...toast }, ...state.toasts.filter((t) => t.id !== toast.id)], state.settings),
         };
       }
       if (existing) {
         return {
           ...state,
+          pauseCredit: toast.createdAt === existing.createdAt ? state.pauseCredit : withoutCredit(state.pauseCredit, [toast.id]),
           toasts: state.toasts.map((t) => (t.id === toast.id ? { ...t, ...toast } : t)),
         };
       }
@@ -223,9 +238,10 @@ export function reducer(state: ToasterState, action: Action): ToasterState {
       };
 
     case ActionType.REMOVE_TOAST: {
-      if (action.toastId === undefined) return { ...state, toasts: [] };
+      if (action.toastId === undefined) return { ...state, toasts: [], pauseCredit: {} };
       return {
         ...state,
+        pauseCredit: withoutCredit(state.pauseCredit, [action.toastId]),
         toasts: state.toasts.filter((t) => t.id !== action.toastId),
       };
     }
@@ -242,17 +258,15 @@ export function reducer(state: ToasterState, action: Action): ToasterState {
       // legitimate 0 distinct from "never paused".
       const startedAt = state.pausedAt ?? 0;
       const diff = action.time - startedAt;
-      return {
-        ...state,
-        pausedAt: undefined,
-        // A toast that arrived during the pause, or was replaced during it, is
-        // credited only the part it was there for. One credited nothing keeps
-        // its object, so its ToastBar's memo holds and it does not re-render.
-        toasts: state.toasts.map((t) => {
-          const credit = Math.max(0, Math.min(diff, action.time - t.createdAt));
-          return credit === 0 ? t : { ...t, pauseDuration: t.pauseDuration + credit };
-        }),
-      };
+      // A toast that arrived during the pause, or was replaced during it, is
+      // credited only the part it was there for. Toast objects are untouched.
+      const pauseCredit: Record<string, number> = {};
+      for (const t of state.toasts) {
+        const credit = Math.max(0, Math.min(diff, action.time - t.createdAt));
+        const total = (state.pauseCredit[t.id] ?? 0) + credit;
+        if (total > 0) pauseCredit[t.id] = total;
+      }
+      return { ...state, pausedAt: undefined, pauseCredit };
     }
 
     default:
@@ -334,6 +348,7 @@ export function setSettings(
 export function destroyToaster(toasterId: string): void {
   memoryState.delete(toasterId);
   listeners.delete(toasterId);
+  bindings.delete(toasterId);
 }
 
 /**
@@ -371,6 +386,22 @@ export function subscribe(toasterId: string, listener: Listener): () => void {
   };
 }
 
+const getServerSnapshot = (): ToasterState => defaultToasterState;
+
+/** Stable `subscribe` / `getSnapshot` per toaster, so React does not resubscribe each render. */
+const bindings = new Map<string, { subscribe: (listener: () => void) => () => void; getSnapshot: () => ToasterState }>();
+function bindingFor(toasterId: string) {
+  let b = bindings.get(toasterId);
+  if (!b) {
+    b = {
+      subscribe: (listener) => subscribe(toasterId, listener),
+      getSnapshot: () => readState(toasterId),
+    };
+    bindings.set(toasterId, b);
+  }
+  return b;
+}
+
 export function useToasterStore(
   toastOptions: DefaultToastOptions = {},
   toasterId: string = DEFAULT_TOASTER_ID,
@@ -380,11 +411,8 @@ export function useToasterStore(
   // rendering, because a component can read state mid-dispatch and get a
   // value that no longer matches what the store holds. This is the whole
   // reason the hook exists.
-  const state = useSyncExternalStore(
-    (listener) => subscribe(toasterId, listener),
-    () => readState(toasterId),
-    () => defaultToasterState,
-  );
+  const { subscribe: sub, getSnapshot } = bindingFor(toasterId);
+  const state = useSyncExternalStore(sub, getSnapshot, getServerSnapshot);
 
   // The per-type buckets (`success`, `error`, …) are passed through whole:
   // `resolveToast` reads only the bucket matching the toast's type, and no
@@ -675,6 +703,7 @@ export { DEFAULT_DEDUPE_WINDOW };
 export function __resetStore(): void {
   memoryState = new Map();
   listeners.clear();
+  bindings.clear();
   dedupeRegistries.clear();
   mounts.clear();
 }
