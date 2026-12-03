@@ -21,7 +21,18 @@ appId: dev.expohottoast.example
 - tapOn:
     id: "row-with-an-action"
     waitToSettleTimeoutMs: 300
-- assertVisible: "Changes saved"
 - assertVisible: "Could not reach the server"
-- assertVisible: "Undo"
+# iOS stacks all three. Android shows one snackbar: the error goes ahead, the
+# success it replaced has left, and the Undo toast waits behind it.
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - assertVisible: "Changes saved"
+      - assertVisible: "Undo"
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - assertNotVisible: "Changes saved"
 - takeScreenshot: 11-dark-stack

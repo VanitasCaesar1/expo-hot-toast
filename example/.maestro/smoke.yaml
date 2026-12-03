@@ -158,7 +158,13 @@ appId: dev.expohottoast.example
     id: "row-burst-of-five"
     waitToSettleTimeoutMs: 300
 - assertVisible: "Item 5 added to cart"
-- assertVisible: "Item 3 added to cart"
+# iOS shows the newest three. Android's Material snackbar shows one: each new
+# snackbar replaces the last, so only Item 5 is left.
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - assertVisible: "Item 3 added to cart"
 - assertNotVisible: "Item 1 added to cart"
 - assertNotVisible: "Item 2 added to cart"
 - takeScreenshot: 06-burst-queue
@@ -166,12 +172,18 @@ appId: dev.expohottoast.example
 - extendedWaitUntil:
     notVisible: "Item 5 added to cart"
     timeout: 5000
-- tapOn: "Item 4 added to cart"
-- tapOn: "Item 3 added to cart"
-- extendedWaitUntil:
-    notVisible: "Item 3 added to cart"
-    timeout: 5000
-# Overflow is final: the two oldest do not come back.
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - tapOn: "Item 4 added to cart"
+      - tapOn: "Item 3 added to cart"
+      - extendedWaitUntil:
+          notVisible: "Item 3 added to cart"
+          timeout: 5000
+# Overflow is final: the older ones do not come back.
+- assertNotVisible: "Item 4 added to cart"
+- assertNotVisible: "Item 3 added to cart"
 - assertNotVisible: "Item 1 added to cart"
 
 # Three taps, one toast: dismissing it leaves nothing behind. Rows are
