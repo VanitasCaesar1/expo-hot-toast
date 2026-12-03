@@ -82,5 +82,6 @@ toast.success('Saved', { haptics: false });
 
 ## Collapsed stacks
 
-A `stacked` Toaster hides the content of toasts tucked behind the front one.
-While VoiceOver or TalkBack is running, the stack stays fanned out instead.
+A stacked Toaster (the default) fades the content of toasts tucked behind the
+front one. While VoiceOver or TalkBack is running, the toasts are laid out as a
+list instead, front first, so each one can be reached and read.

@@ -325,7 +325,7 @@ describe('Toaster — the glass stack', () => {
 
   it('has no GlassContainer whatever the glass config says', () => {
     withGlass({}, ({ Toaster, toast }) => {
-      render(<Toaster glass={{ containerize: false }} />);
+      render(<Toaster glass={{ style: 'clear' }} />);
       act(() => {
         toast('unmerged');
       });

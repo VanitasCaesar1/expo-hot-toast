@@ -97,19 +97,22 @@ Durations are in milliseconds. Set any subset with `theme={{ motion: { … } }}`
 
 | Token | Default | |
 |---|---|---|
-| `enter` | `350` | Enter animation |
-| `exit` | `400` | Exit animation |
-| `queueShift` | `230` | The stack moving when a toast joins or leaves |
-| `iconPop` | `300` | Icon pop |
-| `iconPopDelay` | `120` | Delay before the icon pops |
+| `enter` | `320` | Enter animation |
+| `exit` | `210` | Exit animation, about 70% of the enter |
+| `queueShift` | `320` | The stack moving when a toast joins or leaves, on the web; native uses `stackSpring` |
+| `stackSpring` | `{ duration: 320, dampingRatio: 1 }` | The spring that places toasts in a stack and fans it out |
+| `iconPop` | `260` | Icon pop |
+| `iconPopDelay` | `0` | Delay before the icon pops |
 | `stagger` | `320` | Extra time per position further from the edge |
 | `staggerMax` | `900` | Cap on that extra time |
-| `enterTranslate` | `0.2` | Enter travel, as a fraction of the toast's height |
-| `exitTranslate` | `0.15` | Exit travel |
-| `enterScale` | `0.6` | Scale a toast enters from |
-| `exitScale` | `0.6` | Scale a toast leaves to |
-| `enterEasing` | `Easing.bezier(0.21, 1.02, 0.73, 1)` | Overshoots slightly, as react-hot-toast does |
-| `exitEasing` | `Easing.bezier(0.06, 0.71, 0.55, 1)` | Decelerates, without a bounce |
-| `iconEasing` | `Easing.bezier(0.175, 0.885, 0.32, 1.275)` | |
+| `enterTranslate` | `0.4` | Enter travel, as a fraction of the toast's height |
+| `exitTranslate` | `0.25` | Exit travel |
+| `enterScale` | `0.96` | Scale a toast enters from |
+| `exitScale` | `0.96` | Scale a toast leaves to |
+| `pressScale` | `0.97` | Scale while a toast is pressed |
+| `pressIn` | `100` | Press-in duration |
+| `enterEasing` | `Easing.bezier(0.22, 1, 0.36, 1)` | Decelerates into place |
+| `exitEasing` | `Easing.bezier(0.4, 0, 1, 1)` | Accelerates away |
+| `iconEasing` | `Easing.bezier(0.22, 1, 0.36, 1)` | |
 
 Easings are Reanimated easing functions.

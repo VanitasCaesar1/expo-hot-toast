@@ -11,9 +11,7 @@ Initial release.
 ### Added
 
 - **Liquid Glass on iOS 26+** through `expo-glass-effect`, wrapping the genuine
-  `UIGlassEffect` / `UIGlassContainerEffect`. Each toast is its own `GlassView`,
-  and a stack shares one `GlassContainer`, so neighbours blend when they come
-  within `containerSpacing` of each other.
+  `UIGlassEffect`. Each toast is its own `GlassView`.
 - **Three-rung fallback**: real `UIGlassEffect`; opaque tinted surface on
   iOS < 26 or when `UIDesignRequiresCompatibility=YES`; opaque surface when
   Reduce Transparency is enabled. The availability check alone is insufficient —

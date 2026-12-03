@@ -394,14 +394,6 @@ export interface GlassConfig {
   tintColor?: string;
   /** Sets UIGlassEffect.isInteractive. Only for tappable toasts. */
   interactive?: boolean;
-  /**
-   * Put each stack in one GlassContainer (UIGlassContainerEffect), so
-   * neighbouring toasts blend when they come within `containerSpacing`.
-   * Read from the `<Toaster glass>` setting. Default true.
-   */
-  containerize?: boolean;
-  /** GlassContainer spacing in px. Defaults to the Toaster `gap`. */
-  containerSpacing?: number;
 }
 
 /**

@@ -42,16 +42,16 @@ bottom of a bottom stack. `reverseOrder` puts it at the far end instead.
 
 ## A collapsed stack
 
-`stacked` folds each stack behind its newest toast: older toasts tuck
-underneath, each a little smaller, with only their edges showing. Press the
-stack to fan it out; it folds back a moment after you let go.
+Stacks are collapsed by default: the newest toast is in front, and older ones
+tuck underneath, each a little smaller, with only their edges showing. Tap the
+stack to fan it out; it folds back after a moment without a touch.
 
 ```tsx
-<Toaster stacked />
+<Toaster stacked={false} />   // a list instead
 ```
 
-With a screen reader running, the stack stays fanned out, so every toast can
-be read. It also stays fanned out with `reverseOrder`.
+With a screen reader running, the toasts are a list, so every one can be read.
+With `reverseOrder` the oldest toast is the front of the stack.
 
 ## Several Toasters
 

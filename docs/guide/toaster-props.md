@@ -29,14 +29,14 @@ order: 3
 | `maxPending` | `number` | `10` | Toasts that wait beyond the visible ones |
 | `dropPolicy` | `'oldest'` or `'newest'` | `'oldest'` | Which toast to drop when the queue is full |
 | `paused` | `boolean` | `false` | Freeze every timer |
-| `stacked` | `boolean` | `false` | Collapse each stack behind its newest toast; press to fan it out |
+| `stacked` | `boolean` | `true` | Collapse each stack behind its newest toast; press to fan it out. `false` lays toasts out as a list |
 
 ## Defaults and appearance
 
 | Prop | Type | Default | |
 |---|---|---|---|
 | `preset` | `'auto'`, `'glass'` or `'material'` | `'auto'` | The look to start from: a Material 3 snackbar on Android, the glass pill elsewhere; see [Customising](./customizing.md#presets) |
-| `animation` | `'hot'`, `'slide'`, `'fade'`, `'pop'` or `'none'` | `'hot'` | How toasts come and go |
+| `animation` | `'hot'`, `'slide'`, `'fade'`, `'pop'` or `'none'` | from the edge, 0.96 to 1 | How toasts come and go |
 | `icons` | `{ success?, error?, info?, warning?, loading?, blank?, close? }` | none | Icons in place of the built-in glyphs |
 | `blur` | `{ component, props? }` | none | A blur view, such as expo-blur's, for Android and iOS before 26; see [Customising](./customizing.md#blur-on-android) |
 | `toastOptions` | [`ToastOptions`](./toast-options.md), plus per-type buckets | none | Defaults for every toast in this Toaster |
@@ -55,8 +55,6 @@ order: 3
 | `style` | `'regular'` or `'clear'` | `'regular'` | The Liquid Glass variant |
 | `tintColor` | `string` | none | Tint over the glass |
 | `interactive` | `boolean` | `false` | The glass reacts to touch |
-| `containerize` | `boolean` | `true` | Put a stack in one glass container, so neighbours blend |
-| `containerSpacing` | `number` | the `gap` | Distance at which neighbours blend |
 
 `gutter` and `toastLimit` still work as deprecated names for `gap` and
 `visibleToasts`.

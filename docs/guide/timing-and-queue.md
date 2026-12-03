@@ -55,11 +55,11 @@ news.
 
 ## The visible limit
 
-Three toasts show per position, first come, first shown. Fire five at once and
-the first three show while the other two wait their turn, then move up in the
-order you fired them as the first ones leave. Apart from making way for an
-error (below), a toast never leaves the screen to come back later. The newest
-toast showing is drawn at the front, nearest the edge.
+Three toasts show per position, the newest in front. A fourth pushes the
+oldest out: a short-lived toast leaves with the reason `'overflow'` and does
+not come back; a loading toast, one with an action, or one that never times out
+waits with its timer paused and returns, with its full time, when there is
+room.
 
 A dismissed toast gives up its place as soon as it starts to leave, so the next
 one moves up while it plays its exit. A HUD, a banner and the island are drawn
