@@ -63,29 +63,65 @@ jest.mock('react-native-reanimated', () => {
 
   let sharedValueId = 0;
 
+  // A shared value is a plain box. `modify` hands the current value to the
+  // modifier, which mutates it in place or returns a replacement.
+  const box = (initial) => {
+    sharedValueId += 1;
+    return {
+      value: initial,
+      __id: sharedValueId,
+      modify(modifier) {
+        const next = modifier(this.value);
+        if (next !== undefined) this.value = next;
+      },
+    };
+  };
+
   const useSharedValue = (initial) => {
     // A real SharedValue is a mutable box, stable for the component's
     // lifetime; tests read `.value` to assert on what a gesture or animation
     // last set. Stability matters: a box recreated per render would break any
     // memo that depends on it, which the real hook never does.
     const ref = require('react').useRef(null);
-    if (ref.current === null) {
-      sharedValueId += 1;
-      ref.current = { value: initial, __id: sharedValueId };
-    }
+    if (ref.current === null) ref.current = box(initial);
     return ref.current;
   };
 
+  // By default a style is evaluated once, at render: a test reads the first
+  // frame's props off the host node. `__setLiveStyles(true)` makes each style
+  // property re-evaluate when it is read, so a test can see what the
+  // UI-thread reactions have written since.
+  let liveStyles = false;
   const useAnimatedStyle = (factory) => {
-    const result = factory();
-    return typeof result === 'function' ? result() : result;
+    const first = factory();
+    const result = typeof first === 'function' ? first() : first;
+    if (!liveStyles || !result || typeof result !== 'object') return result;
+    const live = {};
+    Object.keys(result).forEach((key) => {
+      Object.defineProperty(live, key, {
+        enumerable: true,
+        get: () => {
+          const next = factory();
+          return (typeof next === 'function' ? next() : next)[key];
+        },
+      });
+    });
+    return live;
+  };
+
+  // withTiming and withSpring land on their target at once. Completion
+  // callbacks do not fire on their own: `__flush()` runs the pending ones, as
+  // if every animation had just finished.
+  const pending = [];
+  const reactions = new Set();
+  const animate = (toValue, _config, callback) => {
+    if (typeof callback === 'function') pending.push(callback);
+    return toValue;
   };
 
   // Evaluated once at render, like useAnimatedStyle: a test reads the first
   // frame's props off the host node.
   const useAnimatedProps = (factory) => factory();
-
-  const withTiming = (toValue) => toValue;
 
   const Easing = {
     bezier: () => (t) => t,
@@ -130,23 +166,48 @@ jest.mock('react-native-reanimated', () => {
     layout: noopBuilder(),
     useSharedValue,
     // Outside a component: the progress registry's boxes.
-    makeMutable: (initial) => ({ value: initial }),
+    makeMutable: (initial) => box(initial),
     cancelAnimation: () => undefined,
     useAnimatedStyle,
     useAnimatedProps,
     useDerivedValue: (factory) => ({ value: factory() }),
     useAnimatedRef: () => ({ current: null }),
     useAnimatedRefHandler: () => undefined,
-    useAnimatedReaction: () => undefined,
+    // After every render, as if the reaction's dependencies had changed. A
+    // shared value changing does not re-run it on its own; `__react()` does.
+    useAnimatedReaction: (prepare, react) => {
+      const previous = require('react').useRef(null);
+      const latest = require('react').useRef(null);
+      latest.current = () => {
+        const prepared = prepare();
+        react(prepared, previous.current);
+        previous.current = prepared;
+      };
+      require('react').useEffect(() => {
+        const run = () => latest.current();
+        reactions.add(run);
+        run();
+        return () => reactions.delete(run);
+      });
+    },
     useAnimatedScrollHandler: () => undefined,
-    withTiming,
-    withSpring: (toValue) => toValue,
+    withTiming: animate,
+    withSpring: animate,
     withDelay: (_delay, value) => value,
     withSequence: (...values) => values[values.length - 1],
     withRepeat: (value) => value,
     runOnJS: (fn) => (...args) => fn(...args),
     runOnUI: (fn) => (...args) => fn(...args),
     ReduceMotion: { System: 0, Always: 1, Never: 2 },
+    __setLiveStyles: (on) => {
+      liveStyles = on;
+    },
+    __react: () => {
+      [...reactions].forEach((run) => run());
+    },
+    __flush: () => {
+      pending.splice(0).forEach((callback) => callback(true));
+    },
   };
 });
 
