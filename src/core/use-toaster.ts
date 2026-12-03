@@ -14,7 +14,7 @@ import {
   toastSlot,
   useToasterStore,
 } from './store';
-import type { DropPolicy, ToasterSettings } from './store';
+import type { DropPolicy, ToastOverflow, ToasterSettings } from './store';
 import { toast } from './toast';
 import { defaultMotion } from './defaults';
 import type {
@@ -33,6 +33,8 @@ export interface UseToasterOptions {
   visibleToasts?: number;
   maxPending?: number;
   dropPolicy?: DropPolicy;
+  /** What happens to a toast pushed off screen. Default `'dismiss'`. */
+  overflow?: ToastOverflow;
   /** Where an unstacked toast anchors, needed to resolve depth per position. */
   defaultPosition?: ToastPosition;
   /**
@@ -105,6 +107,7 @@ export function useToaster({
   visibleToasts,
   maxPending,
   dropPolicy,
+  overflow,
   defaultPosition = 'top-center',
   paused,
   exitDuration = 400,
@@ -180,6 +183,7 @@ export function useToaster({
     if (visibleToasts !== undefined) patch.visibleToasts = visibleToasts;
     if (maxPending !== undefined) patch.maxPending = maxPending;
     if (dropPolicy !== undefined) patch.dropPolicy = dropPolicy;
+    if (overflow !== undefined) patch.overflow = overflow;
     // The drop policy counts per slot, and a toast with no position takes
     // this Toaster's.
     if (getState(toasterId).settings.defaultPosition !== defaultPosition) patch.defaultPosition = defaultPosition;
@@ -190,7 +194,7 @@ export function useToaster({
 
     if (Object.keys(patch).length > 0) setSettings(patch, toasterId);
     // `toastOptions` is usually inline, so its durations are compared by value.
-  }, [visibleToasts, toastLimit, maxPending, dropPolicy, toasterId, defaultPosition, durationsKey(durationsOf(toastOptions))]);
+  }, [visibleToasts, toastLimit, maxPending, dropPolicy, overflow, toasterId, defaultPosition, durationsKey(durationsOf(toastOptions))]);
 
   // Read through a ref, so `endPause` keeps its identity while a press pauses
   // the queue. Depending on `pausedAt` made it a new function on every pause,
@@ -347,12 +351,13 @@ export function useToaster({
     // Which live toasts hold a place, slot by slot: the newest, jumpers first.
     // A short-lived toast that waited past its own duration is not shown
     // stale: it is retired as `overflow` (see the effect below) and holds no
-    // place meanwhile.
+    // place meanwhile. With `overflow: 'queue'` it waits for its full time.
+    const retireStale = state.settings.overflow !== 'queue';
     const bySlot = new Map<string, Toast[]>();
     const stale: string[] = [];
     for (const toast of toasts) {
       if (toast.dismissed) continue;
-      if (waited.has(toast.id) && !visibleSince.has(toast.id) && isShortLived(toast, state.settings)) {
+      if (retireStale && waited.has(toast.id) && !visibleSince.has(toast.id) && isShortLived(toast, state.settings)) {
         const age = now - toast.createdAt - (creditRef.current[toast.id] ?? 0);
         if (age >= (toast.duration ?? 0)) {
           stale.push(toast.id);
@@ -451,7 +456,7 @@ export function useToaster({
     return { visible: vis, pending: pen };
     // `exitTick` re-runs this once a displaced toast's exit is over.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [toasts, state.settings.visibleToasts, visibleSince, queuedCopies, displacedAt, waited, exitDuration, exitTick, motion, shownAs]);
+  }, [toasts, state.settings.visibleToasts, state.settings.overflow, visibleSince, queuedCopies, displacedAt, waited, exitDuration, exitTick, motion, shownAs]);
 
   // The stale ones found by the split are dismissed as `overflow`: never shown.
   useEffect(() => {

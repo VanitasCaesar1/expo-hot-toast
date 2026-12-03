@@ -28,6 +28,7 @@ order: 3
 | `visibleToasts` | `number` | `3` | Toasts shown at once per position |
 | `maxPending` | `number` | `10` | Toasts that wait beyond the visible ones |
 | `dropPolicy` | `'oldest'` or `'newest'` | `'oldest'` | Which toast to drop when the queue is full |
+| `overflow` | `'dismiss'` or `'queue'` | `'dismiss'` on iOS and Android, `'queue'` on the web | What a toast pushed off screen does: plain ones leave (loading and action toasts still wait), or every one waits its turn |
 | `paused` | `boolean` | `false` | Freeze every timer |
 | `stacked` | `boolean` | `true` | Collapse each stack behind its newest toast; press to fan it out. `false` lays toasts out as a list |
 

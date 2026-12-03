@@ -47,6 +47,26 @@ function pointer(el: Element, type: string, x: number, y: number, timeStamp?: nu
 }
 
 describe('expo-hot-toast/web', () => {
+  it('queues overflow by default: older toasts in a burst wait instead of leaving', () => {
+    mount();
+    show(() => {
+      for (let n = 1; n <= 5; n++) toast(`T${n}`);
+    });
+    expect(getState().toasts.filter((t) => t.dismissed)).toEqual([]);
+    expect(getState().settings.overflow).toBe('queue');
+  });
+
+  it("overflow='dismiss' lets older plain toasts leave", () => {
+    mount({ overflow: 'dismiss' });
+    show(() => {
+      for (let n = 1; n <= 5; n++) toast(`T${n}`);
+    });
+    expect(getState().toasts.filter((t) => t.dismissed).map((t) => [t.message, t.dismissReason])).toEqual([
+      ['T2', 'overflow'],
+      ['T1', 'overflow'],
+    ]);
+  });
+
   it('renders a toast with its message and description, inside a live region there from the start', () => {
     mount();
     // The region exists before any toast, so the first one is read out too.

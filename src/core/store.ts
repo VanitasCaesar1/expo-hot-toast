@@ -15,6 +15,14 @@ export const REMOVE_DELAY = 1000;
 
 export type DropPolicy = 'oldest' | 'newest';
 
+/**
+ * What happens to a toast pushed off screen by a newer one. `'dismiss'`: a
+ * plain toast that times out leaves, as `overflow`; loading toasts and ones
+ * with an action still wait. `'queue'`: every toast waits, and gets its full
+ * time once it shows again.
+ */
+export type ToastOverflow = 'dismiss' | 'queue';
+
 export interface ToasterSettings {
   /**
    * How many toasts are visible per position at once.
@@ -33,6 +41,8 @@ export interface ToasterSettings {
   maxPending: number;
   /** Which end of the pending buffer to sacrifice when it overflows. */
   dropPolicy: DropPolicy;
+  /** What happens to a toast pushed off screen. Default `'dismiss'`. */
+  overflow?: ToastOverflow;
   /** Where a toast that names no position goes; the Toaster's `position`. */
   defaultPosition?: ToastPosition;
   /**
@@ -197,10 +207,11 @@ export function isShortLived(t: Toast, settings?: Pick<ToasterSettings, 'duratio
 /**
  * Dismiss, as `overflow`, the short-lived toasts that a change pushed off
  * screen: on screen in `before`'s live toasts, not in `after`'s. Persistent
- * ones stay, and wait in the queue for room. Returns `after` itself when
- * nothing was pushed out.
+ * ones stay, and wait in the queue for room; with `overflow: 'queue'` every
+ * toast does. Returns `after` itself when nothing was pushed out.
  */
 function retireDisplaced(before: Toast[], after: Toast[], settings: ToasterSettings): Toast[] {
+  if (settings.overflow === 'queue') return after;
   const fallback = settings.defaultPosition ?? 'top-center';
   const cap = settings.visibleToasts;
   const slots = (list: Toast[]) => {

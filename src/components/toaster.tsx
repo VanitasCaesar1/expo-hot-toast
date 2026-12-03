@@ -19,7 +19,7 @@ import type { ToastAnimation, ToasterPreset } from '../core/presets';
 import { dropProgress } from '../core/progress';
 import { useToaster, useToasterCleanup } from '../core/use-toaster';
 import { toast } from '../core/toast';
-import type { DropPolicy } from '../core/store';
+import type { DropPolicy, ToastOverflow } from '../core/store';
 import { useToastTheme, mergeTheme } from '../theme/tokens';
 import { useReduceMotion, useReduceTransparency, useScreenReaderEnabled, announce } from '../utils/a11y';
 import { DEFAULT_HAPTICS, triggerToastHaptic } from '../utils/haptics';
@@ -71,6 +71,13 @@ export interface ToasterProps {
   maxPending?: number;
   /** Which end of the pending buffer to drop when it overflows. */
   dropPolicy?: DropPolicy;
+  /**
+   * What happens to a toast pushed off screen by a newer one. `'dismiss'`: a
+   * plain toast leaves; loading toasts and ones with an action wait and come
+   * back. `'queue'`: every toast waits its turn and gets its full time.
+   * Default `'dismiss'` on iOS and Android, `'queue'` on the web.
+   */
+  overflow?: ToastOverflow;
   toasterId?: string;
   /** Token overrides. Merged over the light/dark default. */
   theme?: ToastThemeOverride;
@@ -199,6 +206,7 @@ export function Toaster({
   visibleToasts,
   maxPending,
   dropPolicy,
+  overflow = Platform.OS === 'web' ? 'queue' : 'dismiss',
   glass,
   panThreshold = 72,
   containerStyle,
@@ -254,6 +262,7 @@ export function Toaster({
     visibleToasts: visibleToasts ?? presetVisibleToasts(preset),
     maxPending,
     dropPolicy,
+    overflow,
     defaultPosition: position,
     paused,
     // The exit has to finish before the unmount, so the live duration is used.

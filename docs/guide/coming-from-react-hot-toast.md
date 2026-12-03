@@ -28,7 +28,7 @@ code written for a React web app ports by changing the import:
 |---|---|
 | `className` | No CSS here: use `style`, `textStyle` and `theme` |
 | `ariaProps` | `accessibilityLabel` and `important` |
-| Up to 20 toasts on screen | 3 per position (`visibleToasts`), newest in front; a short-lived toast pushed out by newer ones leaves with the reason `'overflow'`, and loading or action toasts wait |
+| Up to 20 toasts on screen | 3 per position (`visibleToasts`), newest in front; on iOS and Android a short-lived toast pushed out by newer ones leaves with the reason `'overflow'`, and loading or action toasts wait; on the web every toast waits (`overflow`) |
 | `gutter` | `gap` (`gutter` still works) |
 | `toastLimit` | `visibleToasts` (`toastLimit` still works) |
 | `useToaster(toastOptions, toasterId)` | `useToaster({ toastOptions, toasterId })` |

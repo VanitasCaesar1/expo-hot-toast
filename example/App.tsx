@@ -433,7 +433,7 @@ function Screen() {
 
         <Section
           header="Queue"
-          footer="The newest three show and the older two leave. Stacked tucks them behind the newest; tap to fan them out."
+          footer="The newest three show; on a phone the older two leave, on the web they wait. Stacked tucks them behind the newest; tap to fan them out."
           colors={colors}
         >
           <Row

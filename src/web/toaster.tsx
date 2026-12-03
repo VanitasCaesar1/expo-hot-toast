@@ -62,6 +62,12 @@ export interface ToasterProps {
   toastLimit?: number;
   maxPending?: number;
   dropPolicy?: 'oldest' | 'newest';
+  /**
+   * What happens to a toast pushed off screen by a newer one. `'queue'` (the
+   * default here): it waits its turn and gets its full time. `'dismiss'`: a
+   * plain toast leaves; loading toasts and ones with an action still wait.
+   */
+  overflow?: 'dismiss' | 'queue';
   toasterId?: string;
   /** Drag distance that dismisses, in px. 0 turns swiping off. Default 72. */
   panThreshold?: number;
@@ -899,6 +905,7 @@ export function Toaster({
   toastLimit,
   maxPending,
   dropPolicy,
+  overflow = 'queue',
   toasterId,
   panThreshold = 72,
   paused: pausedProp,
@@ -941,6 +948,7 @@ export function Toaster({
     toastLimit,
     maxPending,
     dropPolicy,
+    overflow,
     defaultPosition: position,
     paused: pausedProp,
     exitDuration: theme.motion.exit,

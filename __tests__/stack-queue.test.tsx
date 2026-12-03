@@ -237,6 +237,76 @@ describe('newest-first queue', () => {
     expect(live(result.current.toasts)).toEqual(['Working']);
   });
 
+  it("overflow 'queue': a burst of 5 shows the newest 3; the older 2 wait, then show with their full time", () => {
+    const { result } = renderHook(() =>
+      useToaster({ visibleToasts: 3, exitDuration: EXIT, overflow: 'queue', toastOptions: { duration: 4000 } }),
+    );
+    act(() => {
+      for (let n = 1; n <= 5; n++) toast(`T${n}`);
+    });
+    expect(live(result.current.toasts)).toEqual(['T5', 'T4', 'T3']);
+    expect(result.current.pending.map((t) => t.message)).toEqual(['T2', 'T1']);
+    expect(reasons()).toEqual({});
+    // Long past their own 4 s: they still come back, not retired as stale.
+    act(() => {
+      ['T3', 'T4', 'T5'].forEach((m) => toast.dismiss(getState().toasts.find((t) => t.message === m)!.id));
+    });
+    act(() => {
+      jest.advanceTimersByTime(EXIT + 50);
+    });
+    expect(live(result.current.toasts)).toEqual(['T2', 'T1']);
+    expect(reasons()).toEqual({ T3: undefined, T4: undefined, T5: undefined });
+    // Each gets its own 4 s from when it showed (plus the stagger between them).
+    act(() => {
+      jest.advanceTimersByTime(3000);
+    });
+    expect(live(result.current.toasts)).toEqual(['T2', 'T1']);
+    act(() => {
+      jest.advanceTimersByTime(4000);
+    });
+    expect(live(result.current.toasts)).toEqual([]);
+    expect(reasons().T1).toBe('timeout');
+    expect(reasons().T2).toBe('timeout');
+  });
+
+  it("overflow 'queue': a short-lived toast that waited past its duration still shows", () => {
+    const onDismiss = jest.fn();
+    const { result } = renderHook(() => useToaster({ visibleToasts: 1, exitDuration: EXIT, overflow: 'queue' }));
+    act(() => {
+      toast.error('E1', { duration: Infinity });
+    });
+    act(() => {
+      toast('Waited', { duration: 2000, onDismiss });
+    });
+    act(() => {
+      jest.advanceTimersByTime(5000);
+    });
+    act(() => toast.dismiss(result.current.toasts[0]!.id));
+    act(() => {
+      jest.advanceTimersByTime(EXIT + 50);
+    });
+    expect(live(result.current.toasts)).toEqual(['Waited']);
+    expect(onDismiss).not.toHaveBeenCalled();
+  });
+
+  it("overflow 'queue' on a shown toast pushed back: it returns instead of leaving", () => {
+    const { result } = renderHook(() =>
+      useToaster({ visibleToasts: 1, exitDuration: EXIT, overflow: 'queue', toastOptions: { duration: 4000 } }),
+    );
+    act(() => {
+      toast('First');
+    });
+    act(() => {
+      toast('Second');
+    });
+    expect(live(result.current.toasts)).toEqual(['Second']);
+    expect(reasons()).toEqual({});
+    act(() => {
+      jest.advanceTimersByTime(4000 + EXIT + 50);
+    });
+    expect(live(result.current.toasts)).toEqual(['First']);
+  });
+
   it("drop policy 'oldest' drops the oldest pending toast, never one on screen", () => {
     renderHook(() => useToaster({ visibleToasts: 1, maxPending: 2, dropPolicy: 'oldest', exitDuration: EXIT }));
     act(() => {

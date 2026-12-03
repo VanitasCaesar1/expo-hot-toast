@@ -64,6 +64,7 @@ export type {
   ToasterSettings,
   Action,
   DropPolicy,
+  ToastOverflow,
 } from './core/store';
 
 /* Theming */

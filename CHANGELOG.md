@@ -33,7 +33,8 @@ Initial release.
 - **Newest in front.** In a burst the newest toasts show; an older short-lived
   toast pushed past `visibleToasts` is dismissed with reason `'overflow'`, while
   loading, persistent and action toasts wait and come back. Material shows one
-  snackbar at a time.
+  snackbar at a time. `overflow="queue"` makes every toast wait its turn instead;
+  it is the default on the web, `'dismiss'` on iOS and Android.
 - **One placement per toast, on the UI thread.** Toasts are positioned
   absolutely from measured heights; no flex reflow and no layout animations. A
   dismissed toast leaves from where it is while the others close the gap at
