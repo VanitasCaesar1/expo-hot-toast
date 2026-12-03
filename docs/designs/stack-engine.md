@@ -158,13 +158,14 @@ clamp and content fade for tucked toasts.
 
 These override the sections above where they differ.
 
-1. **React owns order; the UI thread owns geometry.** Each toast gets `index` (live order,
-   front = 0, `-1` when leaving or displaced), `count` and `expanded` as props from the
-   Toaster, and `zIndex` is set in React. Heights live in one region shared value
-   `Record<id, number>`, written with `.modify()` on the UI thread (`runOnUI`), so two layouts
-   in one tick cannot lose a write. A new toast stays at presence 0 (invisible, not yet
-   entering) until its first measurement lands, then enters; its first offset is computed from
-   the index it mounted with, so it never draws at index −1 or offset 0 by accident.
+1. **Shared placement: the Toaster writes slots, each toast reads its own.** The Toaster writes
+   one shared value `slots: Record<id, { index, ahead[] }>` per commit (`useLayoutEffect`,
+   `runOnUI`, only when the order or ids change; index `-1` while leaving or displaced), and
+   each toast writes its measured height into a second record with `.modify()`. A toast's
+   placement reaction reads its own slot and the heights, so a toast coming or going re-renders
+   no other bar; this replaced per-bar `index`/`aheadIds`/`zIndex` props, which re-rendered the
+   whole stack on every change (the bench cost). A new toast stays at presence 0 until the
+   reaction has both its slot and its height, then starts its enter there.
 2. **Liveness is keyed on `visible && !dismissed && !queued`**, not on ids, so a dismissal
    reorders on the dismiss commit.
 3. **Regions are full-screen `box-none` frames** (absoluteFill), and toasts are absolute inside
@@ -177,10 +178,15 @@ These override the sections above where they differ.
    Natural height is measured from the unclamped content plus known padding, never from the
    clamped wrapper. If animated height proves costly on glass, fall back to clamping only toasts
    taller than the front.
-5. **`expanded` stays React state** (it owns accessibility props and the timers); the shared
-   value is its animated copy. Once a tuck settles, the tucked opacity is applied as a static
-   style (the Android Fabric revert). A screen reader forces list mode (as today). Toasts render
-   front-first in the tree so screen-reader order matches screen order.
+5. **`expanded` stays React state in the Toaster** (it owns the timers); the shared `expand`
+   value is its animated copy, and no bar reads it as a prop. Once a tuck settles, the tucked
+   opacity is applied as a static style (the Android Fabric revert). A screen reader forces list
+   mode (as today). Draw order is tree order, with no z-index: a stack renders back to front
+   (oldest live first), so the front draws on top and a leaving toast keeps its place; a list
+   renders front first, so screen-reader order matches screen order. Each bar picks its animated
+   styles at mount by mode: list on an opaque surface carries one (presence on the wrapper),
+   Liquid Glass adds a content style (no opacity above the glass), and a stack adds the surface
+   layer's height clamp and the content's tuck fade.
 6. **Overflow is dismissed, not replayed.** A toast pushed past the cap by a newer one is
    dismissed with reason `'overflow'` if it is short-lived; persistent (`duration: Infinity`),
    loading, and action toasts go back to the queue. Under Material (cap 1) a new snackbar

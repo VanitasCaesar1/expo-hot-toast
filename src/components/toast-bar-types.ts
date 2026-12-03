@@ -36,6 +36,8 @@ export interface ToastBarContextValue {
   /** Gap between fanned-out toasts, and how far tucked ones peek, in px. */
   gap?: number;
   peek?: number;
+  /** True for a collapsible stack, false for a list. Default false. */
+  stacked?: boolean;
   /** Absolute placement at the anchor inset. Absent: the bar lays out in place. */
   frame?: StyleProp<ViewStyle>;
   /**
@@ -115,6 +117,7 @@ export interface ToastBarProps {
   expand?: SharedValue<number>;
   gap?: number;
   peek?: number;
+  stacked?: boolean;
   frame?: StyleProp<ViewStyle>;
   onStackPress?: () => boolean;
   selectionHaptics?: boolean;

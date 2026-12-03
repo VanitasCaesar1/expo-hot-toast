@@ -438,14 +438,13 @@ describe('ToastBar — theming', () => {
     expect(surface.backgroundColor).toBe(defaultTheme.fallbackBackground);
   });
 
-  it('fades the opaque surface with the content, so no empty pill outlives the text', () => {
+  it('fades the opaque toast as a whole on its wrapper, so no empty pill outlives the text', () => {
     const { toJSON } = renderBar({});
-    const wrap = findSurfaceWrap(toJSON(), defaultTheme.radius);
-    const fade = wrap?.children?.[0] as { props: Record<string, any> } | undefined;
+    const root = toJSON() as unknown as { props: Record<string, any> };
     // The enter has not finished in tests, so the fade is still applied, at
     // its first frame.
-    expect(flatten(fade?.props.style).opacity).toBe(0);
-    expect(fade?.props.pointerEvents).toBe('none');
+    expect(flatten(root.props.style).opacity).toBe(0);
+    expect(flatten(root.props.style).transform).toBeDefined();
   });
 });
 

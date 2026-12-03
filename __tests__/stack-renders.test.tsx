@@ -138,6 +138,36 @@ describe('bar render budget', () => {
   });
 });
 
+describe('animated styles per mounted bar', () => {
+  const t = {
+    type: 'blank',
+    id: 'one',
+    message: 'Plain',
+    duration: 5000,
+    pauseDuration: 0,
+    resolvedPosition: 'top-center',
+    createdAt: Date.now(),
+    visible: true,
+    dismissed: false,
+  } as never;
+  const styles = (stacked: boolean) => {
+    const spy = jest.spyOn(Reanimated, 'useAnimatedStyle');
+    spy.mockClear();
+    render(<ToastBar toast={t} stacked={stacked} />);
+    const count = spy.mock.calls.length;
+    cleanup();
+    return count;
+  };
+
+  it('is one for an opaque toast in a list: presence fades the wrapper', () => {
+    expect(styles(false)).toBe(1);
+  });
+
+  it('is three for an opaque toast in a stack: wrapper, surface layer, content', () => {
+    expect(styles(true)).toBe(3);
+  });
+});
+
 describe('Undo ring', () => {
   it('does not restart when the bar re-renders around the same deadline', () => {
     const timing = jest.spyOn(Reanimated, 'withTiming');

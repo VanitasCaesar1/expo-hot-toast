@@ -18,7 +18,7 @@ import { toast as toastApi } from '../core/toast';
 import { GlassSurface, GLASS_SUPPORTED } from './glass-surface';
 import { ToastIcon, CloseIcon } from './icons';
 import type { ToastIconKind } from './icons';
-import { MotionIcon, exitDurationFor, useToastMotion } from './toast-motion';
+import { exitDurationFor, useToastMotion } from './toast-motion';
 import { triggerSelectionHaptic } from '../utils/haptics';
 
 import { ToastBarContext } from './toast-bar-types';
@@ -36,7 +36,32 @@ const MemoToastIcon = React.memo(ToastIcon);
 /** A HUD is at least this wide, as a system HUD is, whatever its label. */
 const HUD_MIN_WIDTH = 176;
 
-export const ToastBar = React.memo(function ToastBar({
+/**
+ * Picks the animated styles a toast carries, which are fixed for the life of an
+ * instance: the body is remounted when the surface turns to or from Liquid
+ * Glass, or the Toaster changes between a stack and a list.
+ */
+export const ToastBar = React.memo(function ToastBar(props: ToastBarProps) {
+  const slot = React.useContext(ToastBarContext);
+  const preset = props.preset ?? slot?.preset ?? resolvePreset('auto');
+  const variant = resolveVariant(props.toast.variant, preset);
+  const reduceTransparency = props.reduceTransparency ?? slot?.reduceTransparency ?? false;
+  const stacked = props.stacked ?? slot?.stacked ?? false;
+  const glass = props.toast.glass;
+  // The island is black in either appearance, like the Dynamic Island, so it
+  // never draws glass.
+  const liquid =
+    GLASS_SUPPORTED &&
+    variant !== 'island' &&
+    glass !== false &&
+    !(typeof glass === 'object' && glass.style === 'none') &&
+    !reduceTransparency;
+  return <ToastBarBody key={`${stacked}:${liquid}`} {...props} stacked={stacked} liquid={liquid} />;
+});
+
+function ToastBarBody({
+  liquid,
+  stacked,
   toast,
   theme: themeProp,
   reduceTransparency: reduceTransparencyProp,
@@ -66,7 +91,7 @@ export const ToastBar = React.memo(function ToastBar({
   countdownTotal: countdownTotalProp,
   edgeInset: edgeInsetProp,
   children,
-}: ToastBarProps) {
+}: ToastBarProps & { liquid: boolean; stacked: boolean }) {
   const slot = React.useContext(ToastBarContext);
 
   // The shape: a toast asking for 'auto' takes the preset's (a pill, or a
@@ -135,11 +160,7 @@ export const ToastBar = React.memo(function ToastBar({
   // and never puts it back, so it dematerializes instead. Every other surface,
   // frosted on the web or opaque, fades with the content. Without that, the
   // text left first and an empty pill shrank away for the rest of the exit.
-  const onLiquidGlass =
-    GLASS_SUPPORTED &&
-    glass !== false &&
-    !(typeof glass === 'object' && glass.style === 'none') &&
-    !reduceTransparency;
+  const onLiquidGlass = liquid;
   const atTop = atTopProp ?? slot?.atTop ?? toast.resolvedPosition.startsWith('top');
   const reverseOrder = reverseOrderProp ?? slot?.reverseOrder ?? false;
   const panThreshold = panThresholdProp ?? slot?.panThreshold ?? 72;
@@ -218,13 +239,13 @@ export const ToastBar = React.memo(function ToastBar({
     motion,
     anchor,
     reverseOrder,
-    reduceMotion,
     slots,
     heights,
     expand,
     gap,
     peek,
-    fadeSurface: !onLiquidGlass,
+    liquid,
+    stacked,
     panThreshold,
     dismissible,
     allowRight,
@@ -235,10 +256,7 @@ export const ToastBar = React.memo(function ToastBar({
     onSwipe: swipeAway,
     onThreshold: selectionHaptics ? tick : undefined,
   });
-  const { contentSettled, tuckSettled, popIcon } = motionState;
-
-  const toastType = toast.type;
-  React.useEffect(() => popIcon(toastType), [popIcon, toastType]);
+  const { contentDetached, tuckSettled } = motionState;
 
   // A per-toast `style.borderRadius` wins over the token, same as for the
   // wrapper it is applied to.
@@ -331,14 +349,9 @@ export const ToastBar = React.memo(function ToastBar({
       reduceMotion={reduceMotion}
     />
   ) : !showIcon ? null : (
-    <MotionIcon
-      presence={motionState.presence}
-      iconPop={motionState.iconPop}
-      style={[styles.icon, toast.iconStyle, slotStyle('icon') as StyleProp<ViewStyle>]}
-      extra={slotClass('icon')}
-    >
+    <View style={[styles.icon, toast.iconStyle, slotStyle('icon') as StyleProp<ViewStyle>]} {...slotClass('icon')}>
       {glyph}
-    </MotionIcon>
+    </View>
   );
 
   // Android's default tap dismisses a toast, except one still in progress: a
@@ -720,7 +733,7 @@ export const ToastBar = React.memo(function ToastBar({
       pointerEvents="none"
       style={[
         styles.layer,
-        anchor === 'bottom' ? styles.layerBottom : styles.layerTop,
+        stacked ? (anchor === 'bottom' ? styles.layerBottom : styles.layerTop) : styles.layerFill,
         motionState.layerStyle,
       ]}
     >
@@ -790,7 +803,7 @@ export const ToastBar = React.memo(function ToastBar({
           >
             {unstyled ? null : layer}
             <Animated.View
-              style={[styles.content, contentSettled ? null : motionState.contentStyle, tuckSettled && styles.tucked]}
+              style={[styles.content, contentDetached ? null : motionState.contentStyle, stacked && tuckSettled && styles.tucked]}
             >
               {content}
             </Animated.View>
@@ -799,7 +812,7 @@ export const ToastBar = React.memo(function ToastBar({
       </Animated.View>
     </GestureDetector>
   );
-});
+}
 
 /** Best-effort label extraction so iOS has something to announce. */
 function extractText(node: React.ReactNode): string | undefined {

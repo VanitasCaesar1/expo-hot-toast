@@ -166,27 +166,24 @@ describe('ToastBar icon', () => {
     spies.delay.mock.calls.filter((call) => call[0] === 333);
   const iconWrapper = () => hosts('View').find((node) => flattened(node.props.style).marginRight === 7)!;
 
-  it('starts at 0.85 and rides the content: no opacity of its own, no delayed pop', () => {
+  it('rides the content: no transform or opacity of its own, no delayed pop', () => {
     const spies = spyTimings();
     render(<Bar toast={makeToast({ iconStyle: { marginRight: 7 } })} theme={popTheme} />);
 
     const style = flattened(iconWrapper().props.style);
     expect(style.opacity).toBeUndefined();
-    expect(style.transform).toEqual([{ scale: 0.85 }]);
+    expect(style.transform).toBeUndefined();
     expect(popStarts(spies)).toHaveLength(0);
   });
 
-  it('pops when the type changes in place, as in toast.promise', () => {
+  it('starts nothing of its own on a type change in place, as in toast.promise', () => {
     const spies = spyTimings();
     const { rerender } = render(<Bar toast={makeToast({ type: 'loading' })} theme={popTheme} />);
     layout();
-    expect(popStarts(spies)).toHaveLength(0);
-
     rerender(<Bar toast={makeToast({ type: 'success' })} theme={popTheme} />);
-    expect(popStarts(spies)).toHaveLength(1);
-    const pop = spies.timing.mock.calls.find((call) => (call[1] as any)?.duration === 777)!;
-    expect(pop[0]).toBe(1);
-    expect((pop[1] as any).easing).toBe(popTheme.motion.iconEasing);
+
+    expect(popStarts(spies)).toHaveLength(0);
+    expect(spies.timing.mock.calls.some((call) => (call[1] as any)?.duration === 777)).toBe(false);
   });
 
   it('does not pop for a re-render that changes nothing about the icon', () => {
@@ -239,11 +236,8 @@ describe('entering and settling', () => {
     spy.mock.calls.filter((call) => call[0] === 1 && typeof call[2] === 'function');
 
   const popTheme = mergeTheme(defaultTheme, { motion: { iconPop: 777, iconPopDelay: 333 } });
-  const contentView = () =>
-    hosts('View').find((node) => {
-      const style = flattened(node.props.style);
-      return style.flexShrink === 1 && style.flexDirection === 'row' && style.gap === undefined && style.paddingVertical === undefined;
-    })!;
+  // Off Liquid Glass and as a list, presence fades the whole toast on its wrapper.
+  const contentView = () => hosts('View').find((node) => flattened(node.props.style).transform !== undefined)!;
 
   it('waits for the first height before it enters', () => {
     const timing = jest.spyOn(Reanimated, 'withTiming');
@@ -262,7 +256,7 @@ describe('entering and settling', () => {
     expect(entersOf(timing)).toHaveLength(1);
   });
 
-  it('drops the content fade once the enter finishes', () => {
+  it('drops the fade once the enter finishes', () => {
     render(<Bar toast={makeToast()} theme={popTheme} />);
     layout();
     expect(flattened(contentView().props.style).opacity).toBe(0);

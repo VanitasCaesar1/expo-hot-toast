@@ -1,7 +1,6 @@
 import * as React from 'react';
 import { Platform } from 'react-native';
-import type { StyleProp, ViewStyle } from 'react-native';
-import Animated, {
+import {
   Easing,
   cancelAnimation,
   runOnJS,
@@ -9,7 +8,6 @@ import Animated, {
   useAnimatedReaction,
   useAnimatedStyle,
   useSharedValue,
-  withDelay,
   withSpring,
   withTiming,
 } from 'react-native-reanimated';
@@ -35,12 +33,6 @@ const SNAP_BACK = { duration: 320, dampingRatio: 0.82 } as const;
 
 /** Below Android's 8dp touch slop, so a toast's drag wins over a scroll view behind it. */
 const ANDROID_SLOP = 6;
-
-/** The icon sinks to this scale while the toast is off screen. */
-const ICON_REST_SCALE = 0.85;
-
-/** Where a type change pops the icon in from. */
-const ICON_POP_FROM = 0.8;
 
 /** Vertical swipes need a shorter distance than sideways ones: a toast is short. */
 const VERTICAL_THRESHOLD = 44;
@@ -124,37 +116,6 @@ function contentOpacity(presence: number, tuck: number, expand: number): number 
   return Math.min(Math.max(presence, 0), 1) * (1 - tuck * (1 - Math.min(Math.max(expand, 0), 1)));
 }
 
-/**
- * The built-in glyph's wrapper. It owns the icon's animated style, so the
- * bar itself carries three and a bar re-render does not evaluate a fourth: the
- * icon rides the content's own clock on transform alone.
- */
-export const MotionIcon = React.memo(function MotionIcon({
-  presence,
-  iconPop,
-  style,
-  extra,
-  children,
-}: {
-  presence: SharedValue<number>;
-  iconPop: SharedValue<number>;
-  style: StyleProp<ViewStyle>;
-  /** Spread onto the view, for a class name. */
-  extra?: object | null;
-  children?: React.ReactNode;
-}) {
-  const iconStyle = useAnimatedStyle(() => ({
-    transform: [
-      { scale: (ICON_REST_SCALE + (1 - ICON_REST_SCALE) * Math.min(Math.max(presence.value, 0), 1)) * iconPop.value },
-    ],
-  }));
-  return (
-    <Animated.View style={[style, iconStyle]} {...extra}>
-      {children}
-    </Animated.View>
-  );
-});
-
 export interface ToastMotionInput {
   id: string;
   /** On screen and not leaving: drives presence. */
@@ -162,15 +123,23 @@ export interface ToastMotionInput {
   motion: MotionConfig;
   anchor: StackAnchor;
   reverseOrder: boolean;
-  reduceMotion: boolean;
   slots: SlotsValue;
   heights: HeightsValue;
   /** 0 collapsed, 1 fanned out. */
   expand: SharedValue<number>;
   gap: number;
   peek: number;
-  /** Whether the surface layer fades with the content: every surface but Liquid Glass. */
-  fadeSurface?: boolean;
+  /**
+   * Which animated styles this toast carries, fixed for the life of the
+   * instance (a change remounts it):
+   * - `liquid`: the surface is Liquid Glass, which must never sit under an
+   *   opacity, so presence fades the content alone. Otherwise presence fades
+   *   the whole toast on the transform wrapper and the content has none.
+   * - `stacked`: the toast may be tucked, so it has a surface layer that is
+   *   clamped to the front's height, and content that fades when tucked.
+   */
+  liquid: boolean;
+  stacked: boolean;
   panThreshold: number;
   dismissible: boolean;
   /** Directions a swipe may dismiss. */
@@ -192,13 +161,13 @@ export function useToastMotion({
   motion,
   anchor,
   reverseOrder,
-  reduceMotion,
   slots,
   heights,
   expand,
   gap,
   peek,
-  fadeSurface = false,
+  liquid,
+  stacked,
   panThreshold,
   dismissible,
   allowRight,
@@ -222,7 +191,6 @@ export function useToastMotion({
   // fade, so enter and exit read as one motion rather than three.
   const presence = useSharedValue(0);
   const press = useSharedValue(1);
-  const iconPop = useSharedValue(1);
   // `isVisible`, for the UI thread: the placement reaction starts the enter,
   // and the transform picks its enter or exit travel from it.
   const live = useSharedValue(isVisible);
@@ -394,13 +362,12 @@ export function useToastMotion({
     [],
   );
 
-  /**
-   * TRANSFORM ONLY. No opacity here.
-   *
-   * This view is an ancestor of the glass material, and a Liquid Glass view
-   * stops rendering at all when cumulative opacity on it or an ancestor reaches
-   * zero. The fade lives on `contentStyle`, inside the glass.
-   */
+  // Presence fades the whole toast here, except on Liquid Glass: this view is
+  // an ancestor of the material, and a Liquid Glass view stops rendering at all
+  // when cumulative opacity on it or an ancestor reaches zero. There the fade
+  // lives on `contentStyle`, inside the glass. Once the enter has settled the
+  // opacity is handed back to React (see `contentSettled`).
+  const wrapperFades = !liquid && !contentSettled;
   const transformStyle = useAnimatedStyle(() => {
     const e = expand.value;
     const f = from.value;
@@ -421,49 +388,43 @@ export function useToastMotion({
     const place = inward * (y + scaleFarEdgeShift(surfaceH, stackScale));
     const centre = centred ? -natural.value / 2 : 0;
 
-    return {
-      transform: [
-        { translateX: dragX.value },
-        { translateY: place + centre + direction * natural.value * travel * (1 - p) + dragY.value },
-        // Scaled about the anchored edge; see `scaleFarEdgeShift`.
-        { scale: (scaleFrom + (1 - scaleFrom) * p) * stackScale * press.value },
-      ],
-    };
+    const transform = [
+      { translateX: dragX.value },
+      { translateY: place + centre + direction * natural.value * travel * (1 - p) + dragY.value },
+      // Scaled about the anchored edge; see `scaleFarEdgeShift`.
+      { scale: (scaleFrom + (1 - scaleFrom) * p) * stackScale * press.value },
+    ];
+    if (!wrapperFades) return { transform };
+    return { transform, opacity: Math.min(Math.max(p, 0), 1) };
   });
+
+  // The hooks below are called or skipped by `stacked` and `liquid`, which are
+  // fixed for the life of the instance (the Toaster and the bar remount a toast
+  // when either changes), so the order of hooks never changes between renders.
 
   // The surface layer's height: the front toast's while tucked, its own when
-  // fanned out, on the same spring as the offset. Off Liquid Glass the surface
-  // fades with the content (`fadeSurface`); Liquid Glass must never fade.
-  // Once settled the fade is dropped, handing opacity back to React like the content's.
-  const surfaceFades = fadeSurface && !contentSettled;
-  const layerStyle = useAnimatedStyle(() => {
-    const height = surfaceHeight(from.value, to.value, settle.value, expand.value);
-    if (!surfaceFades) return { height };
-    return {
-      height,
-      opacity: contentOpacity(presence.value, placedAt(from.value, to.value, settle.value, TUCK), expand.value),
-    };
-  });
+  // fanned out, on the same spring as the offset. A list never clamps, so it
+  // has no layer style: the layer just fills.
+  /* eslint-disable react-hooks/rules-of-hooks */
+  const layerStyle = stacked
+    ? useAnimatedStyle(() => ({ height: surfaceHeight(from.value, to.value, settle.value, expand.value) }))
+    : undefined;
 
   // Clamped because the enter curve overshoots: content may not exceed full
-  // opacity. Tucked content fades with the stack, never the glass.
-  const contentStyle = useAnimatedStyle(() => ({
-    opacity: contentOpacity(presence.value, placedAt(from.value, to.value, settle.value, TUCK), expand.value),
-  }));
-
-  // A type change in place (loading to success) pops the glyph.
-  const { iconPop: iconPopMs, iconPopDelay, iconEasing } = motion;
-  const popRef = React.useRef({ type: undefined as string | undefined });
-  const popIcon = React.useCallback(
-    (type: string) => {
-      const previous = popRef.current.type;
-      popRef.current.type = type;
-      if (previous === undefined || previous === type || reduceMotion || !latest.current.isVisible) return;
-      iconPop.value = ICON_POP_FROM;
-      iconPop.value = withDelay(iconPopDelay, withTiming(1, { duration: iconPopMs, easing: iconEasing }));
-    },
-    [iconPop, iconPopMs, iconPopDelay, iconEasing, reduceMotion],
-  );
+  // opacity. Tucked content fades with the stack, never the surface. On Liquid
+  // Glass the content also carries presence; elsewhere the wrapper does, and a
+  // list has no content style at all.
+  const contentStyle =
+    liquid || stacked
+      ? useAnimatedStyle(() => ({
+          opacity: contentOpacity(liquid ? presence.value : 1, stacked ? placedAt(from.value, to.value, settle.value, TUCK) : 0, expand.value),
+        }))
+      : undefined;
+  /* eslint-enable react-hooks/rules-of-hooks */
+  // Handed back to React once the enter settles, always on Android (a later
+  // commit can restore the style's first value there); elsewhere only where
+  // nothing animates the opacity afterwards, which a stacked toast does.
+  const contentDetached = contentSettled && (REVERTS_ANIMATED_OPACITY || !stacked);
 
   const pressIn = React.useCallback(() => {
     const m = latest.current.motion;
@@ -646,11 +607,9 @@ export function useToastMotion({
     layerStyle,
     contentStyle,
     presence,
-    iconPop,
-    contentSettled,
+    contentDetached,
     tuckSettled,
     measure,
-    popIcon,
     pressIn,
     pressOut,
     /** How long the exit lasts for the fling that caused it, for the glass. */

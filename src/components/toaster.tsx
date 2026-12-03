@@ -576,6 +576,7 @@ export function Toaster({
                 atTop={anchoredTop}
                 anchor={anchor}
                 slots={slots}
+                stacked={!listMode}
                 heights={heights}
                 expand={expand}
                 gap={resolvedGap}
@@ -662,7 +663,7 @@ const ToastSlot = React.memo(function ToastSlot({ toast, glass: toasterGlass, ch
   // material — the react-hot-toast contract.
   if (toast.type === 'custom') {
     return (
-      <PlacedToast toast={toast} bar={bar}>
+      <PlacedToast key={String(bar.stacked)} toast={toast} bar={bar}>
         {resolveValue(toast.message, toast)}
       </PlacedToast>
     );
@@ -681,7 +682,7 @@ const ToastSlot = React.memo(function ToastSlot({ toast, glass: toasterGlass, ch
     const isBar = React.isValidElement(rendered) && rendered.type === ToastBar;
     return (
       <ToastBarContext.Provider value={context}>
-        {isBar ? rendered : <PlacedToast toast={toast} bar={bar}>{rendered}</PlacedToast>}
+        {isBar ? rendered : <PlacedToast key={String(bar.stacked)} toast={toast} bar={bar}>{rendered}</PlacedToast>}
       </ToastBarContext.Provider>
     );
   }
@@ -738,12 +739,13 @@ function PlacedToast({ toast: t, bar, children }: { toast: Toast; bar: ToastBarC
     motion: theme.motion,
     anchor,
     reverseOrder: bar.reverseOrder,
-    reduceMotion: bar.reduceMotion,
     slots: slots ?? ownSlots,
     heights: heights ?? own,
     expand: expand ?? ownExpand,
     gap: bar.gap ?? 14,
     peek: bar.peek ?? STACK_PEEK,
+    liquid: false,
+    stacked: bar.stacked ?? false,
     panThreshold: 0,
     dismissible: false,
     allowRight: false,

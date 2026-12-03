@@ -23,6 +23,11 @@ export const styles = StyleSheet.create({
     left: 0,
     right: 0,
   },
+  // A list never clamps a surface, so it simply fills.
+  layerFill: {
+    top: 0,
+    bottom: 0,
+  },
   layerTop: {
     top: 0,
   },
