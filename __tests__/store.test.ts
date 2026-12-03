@@ -74,11 +74,15 @@ describe('reducer', () => {
     ...initial,
     settings: { visibleToasts: 2, maxPending: 1, dropPolicy: 'oldest' },
   };
+  // Toasts that never time out wait for room when pushed off screen, so they
+  // fill the pending buffer the drop policy guards. (A short-lived one pushed
+  // off is dismissed as overflow at once and never waits.)
+  const waiting = (id: string) => baseToast({ id, duration: Infinity });
 
   it('leaves everything alone while the queue is within capacity', () => {
-    let state = reducer(overflowing, { type: ActionType.ADD_TOAST, toast: baseToast({ id: 'a' }) });
-    state = reducer(state, { type: ActionType.ADD_TOAST, toast: baseToast({ id: 'b' }) });
-    state = reducer(state, { type: ActionType.ADD_TOAST, toast: baseToast({ id: 'c' }) });
+    let state = reducer(overflowing, { type: ActionType.ADD_TOAST, toast: waiting('a') });
+    state = reducer(state, { type: ActionType.ADD_TOAST, toast: waiting('b') });
+    state = reducer(state, { type: ActionType.ADD_TOAST, toast: waiting('c') });
 
     // 2 + 1 = 3, so the third toast is queued rather than dropped. The cap is
     // soft; a slice would have deleted 'a' here.
@@ -87,10 +91,10 @@ describe('reducer', () => {
   });
 
   it('marks the overflow victim instead of deleting it', () => {
-    let state = reducer(overflowing, { type: ActionType.ADD_TOAST, toast: baseToast({ id: 'a' }) });
-    state = reducer(state, { type: ActionType.ADD_TOAST, toast: baseToast({ id: 'b' }) });
-    state = reducer(state, { type: ActionType.ADD_TOAST, toast: baseToast({ id: 'c' }) });
-    state = reducer(state, { type: ActionType.ADD_TOAST, toast: baseToast({ id: 'd' }) });
+    let state = reducer(overflowing, { type: ActionType.ADD_TOAST, toast: waiting('a') });
+    state = reducer(state, { type: ActionType.ADD_TOAST, toast: waiting('b') });
+    state = reducer(state, { type: ActionType.ADD_TOAST, toast: waiting('c') });
+    state = reducer(state, { type: ActionType.ADD_TOAST, toast: waiting('d') });
 
     expect(state.toasts).toHaveLength(4);
 
@@ -112,10 +116,10 @@ describe('reducer', () => {
       settings: { ...overflowing.settings, dropPolicy: 'newest' },
     };
 
-    let state = reducer(newest, { type: ActionType.ADD_TOAST, toast: baseToast({ id: 'a' }) });
-    state = reducer(state, { type: ActionType.ADD_TOAST, toast: baseToast({ id: 'b' }) });
-    state = reducer(state, { type: ActionType.ADD_TOAST, toast: baseToast({ id: 'c' }) });
-    state = reducer(state, { type: ActionType.ADD_TOAST, toast: baseToast({ id: 'd' }) });
+    let state = reducer(newest, { type: ActionType.ADD_TOAST, toast: waiting('a') });
+    state = reducer(state, { type: ActionType.ADD_TOAST, toast: waiting('b') });
+    state = reducer(state, { type: ActionType.ADD_TOAST, toast: waiting('c') });
+    state = reducer(state, { type: ActionType.ADD_TOAST, toast: waiting('d') });
 
     expect(state.toasts.filter((t) => t.dismissReason === 'overflow')).toHaveLength(1);
     expect(state.toasts.find((t) => t.id === 'd')!.dismissReason).toBe('overflow');

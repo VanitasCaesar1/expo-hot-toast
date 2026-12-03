@@ -2,6 +2,7 @@ import { useRef, useSyncExternalStore } from 'react';
 import type {
   DefaultToastOptions,
   DismissReason,
+  DurationPreset,
   ToastOptions as ToastOptionsLike,
   Toast,
   ToastPosition,
@@ -34,6 +35,13 @@ export interface ToasterSettings {
   dropPolicy: DropPolicy;
   /** Where a toast that names no position goes; the Toaster's `position`. */
   defaultPosition?: ToastPosition;
+  /**
+   * The durations the Toaster's `toastOptions` give, overall (`all`) and per
+   * type. Toasts in the store carry only the duration they were created with,
+   * so without these the queue could not tell that a plain `toast('Saved')`
+   * times out.
+   */
+  durations?: Partial<Record<ToastType | 'all', number | DurationPreset>>;
 }
 
 export interface ToasterState {
@@ -176,9 +184,13 @@ export function onScreen(newestFirst: Toast[], cap: number): Set<string> {
  * an action or a cancel (a countdown belongs to an action), and ones that never time out wait for
  * their turn instead.
  */
-export function isShortLived(t: Toast): boolean {
-  if (t.duration === undefined || !Number.isFinite(t.duration)) return false;
+export function isShortLived(t: Toast, settings?: Pick<ToasterSettings, 'durations'>): boolean {
   if (t.type === 'loading') return false;
+  // The same precedence as the Toaster's merge: the toast's own, then its
+  // type's, then the Toaster's, then the built-in default for the type.
+  const requested =
+    t.durationPreset ?? t.duration ?? settings?.durations?.[t.type] ?? settings?.durations?.all;
+  if (!Number.isFinite(resolveDuration(requested, defaultTimeouts[t.type]))) return false;
   return !t.action && !t.cancel;
 }
 
@@ -209,7 +221,7 @@ function retireDisplaced(before: Toast[], after: Toast[], settings: ToasterSetti
 
   let changed = false;
   const next = after.map((t) => {
-    if (t.dismissed || !shownBefore.has(t.id) || shownAfter.has(t.id) || !isShortLived(t)) return t;
+    if (t.dismissed || !shownBefore.has(t.id) || shownAfter.has(t.id) || !isShortLived(t, settings)) return t;
     changed = true;
     return { ...t, visible: false, dismissed: true, dismissReason: 'overflow' as const };
   });

@@ -26,6 +26,46 @@ afterEach(() => {
 const reasons = () => Object.fromEntries(getState().toasts.filter((t) => t.dismissed).map((t) => [t.message, t.dismissReason]));
 
 describe('newest-first queue', () => {
+  it('a toast without its own duration is short-lived by the Toaster defaults, and overflows', () => {
+    const { result } = renderHook(() =>
+      useToaster({ visibleToasts: 3, exitDuration: EXIT, toastOptions: { duration: 60_000 } }),
+    );
+    act(() => {
+      for (let n = 1; n <= 5; n++) toast(`T${n}`);
+    });
+    expect(result.current.toasts.map((t) => t.message)).toEqual(['T5', 'T4', 'T3']);
+    expect(reasons()).toEqual({ T1: 'overflow', T2: 'overflow' });
+    act(() => {
+      result.current.toasts.forEach((t) => toast.dismiss(t.id));
+      jest.advanceTimersByTime(EXIT + 50);
+    });
+    expect(live(result.current.toasts)).toEqual([]);
+  });
+
+  it('a Toaster that never times toasts out makes overflow wait instead', () => {
+    const { result } = renderHook(() =>
+      useToaster({ visibleToasts: 3, exitDuration: EXIT, toastOptions: { duration: Infinity } }),
+    );
+    act(() => {
+      for (let n = 1; n <= 5; n++) toast(`T${n}`);
+    });
+    expect(reasons()).toEqual({});
+    expect(result.current.pending.map((t) => t.message)).toEqual(['T2', 'T1']);
+  });
+
+  it('a per-type default counts too: success never times out, so it waits', () => {
+    const { result } = renderHook(() =>
+      useToaster({ visibleToasts: 1, exitDuration: EXIT, toastOptions: { success: { duration: 'infinite' } } }),
+    );
+    act(() => {
+      toast.success('S1');
+      toast('B1');
+      toast('B2');
+    });
+    expect(reasons()).toEqual({ B1: 'overflow' });
+    expect(result.current.pending.map((t) => t.message)).toEqual(['S1']);
+  });
+
   it('shows the 3 newest of a burst of 5; the 2 older are dismissed as overflow and never return', () => {
     const onDismiss = jest.fn();
     const { result } = renderHook(() => useToaster({ visibleToasts: 3, exitDuration: EXIT }));

@@ -412,14 +412,15 @@ describe('useToaster — visible cap', () => {
     const { result } = renderHook(() => useToaster({ visibleToasts: 2, maxPending: 10 }));
 
     act(() => {
-      toast('one');
+      toast('one', { duration: Infinity });
       toast('two');
       toast('three');
     });
 
     // Newest in front: the newest two take the places, drawn newest first, and
-    // the oldest waits. It is queued, not deleted, so it comes back when a place
-    // frees. 'one' was on screen when 'three' arrived, so it plays an exit.
+    // the oldest waits. It never times out, so it is queued rather than dismissed
+    // as overflow, and comes back when a place frees. 'one' was on screen when
+    // 'three' arrived, so it plays an exit.
     expect(result.current.toasts.filter((t) => !t.queued).map((t) => t.message)).toEqual(['three', 'two']);
     expect(result.current.pending.map((t) => t.message)).toEqual(['one']);
   });
@@ -428,7 +429,7 @@ describe('useToaster — visible cap', () => {
     const { result } = renderHook(() => useToaster({ visibleToasts: 1, maxPending: 10 }));
 
     act(() => {
-      toast('top a');
+      toast('top a', { duration: Infinity });
       toast('top b');
       toast('bottom a', { position: 'bottom-center' });
     });
@@ -501,7 +502,8 @@ describe('useToaster — pending buffer', () => {
     );
 
     act(() => {
-      toast('behind it');
+      // An action keeps it from leaving as overflow: it waits, with its timer.
+      toast('behind it', { action: UNDO });
       toast('first');
     });
 
@@ -542,7 +544,8 @@ describe('useToaster — pending buffer', () => {
     );
 
     act(() => {
-      toast('behind it');
+      // An action keeps it from leaving as overflow: it waits, with its timer.
+      toast('behind it', { action: UNDO });
       toast('first');
     });
 

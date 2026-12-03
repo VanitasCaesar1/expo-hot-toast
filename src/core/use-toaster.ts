@@ -14,7 +14,7 @@ import {
   toastSlot,
   useToasterStore,
 } from './store';
-import type { DropPolicy } from './store';
+import type { DropPolicy, ToasterSettings } from './store';
 import { toast } from './toast';
 import { defaultMotion } from './defaults';
 import type {
@@ -81,6 +81,22 @@ export interface UseToasterResult {
    */
   countdownOf: (t: Toast) => { endsAt: number; total: number } | undefined;
 }
+
+const TOAST_TYPES: ToastType[] = ['blank', 'success', 'error', 'loading', 'info', 'warning', 'custom'];
+
+/** The durations a Toaster's `toastOptions` set, overall and per type. */
+function durationsOf(options: DefaultToastOptions): NonNullable<ToasterSettings['durations']> {
+  const out: NonNullable<ToasterSettings['durations']> = {};
+  if (options.duration !== undefined) out.all = options.duration;
+  for (const type of TOAST_TYPES) {
+    const value = options[type]?.duration;
+    if (value !== undefined) out[type] = value;
+  }
+  return out;
+}
+
+const durationsKey = (d: ToasterSettings['durations']): string =>
+  d ? Object.entries(d).map(([k, v]) => `${k}=${String(v)}`).join(',') : '';
 
 export function useToaster({
   toastOptions = {},
@@ -167,9 +183,14 @@ export function useToaster({
     // The drop policy counts per slot, and a toast with no position takes
     // this Toaster's.
     if (getState(toasterId).settings.defaultPosition !== defaultPosition) patch.defaultPosition = defaultPosition;
+    // The queue decides whether a pushed-out toast is dismissed or waits by
+    // whether it times out, which for most toasts these options decide.
+    const durations = durationsOf(toastOptions);
+    if (durationsKey(getState(toasterId).settings.durations) !== durationsKey(durations)) patch.durations = durations;
 
     if (Object.keys(patch).length > 0) setSettings(patch, toasterId);
-  }, [visibleToasts, toastLimit, maxPending, dropPolicy, toasterId, defaultPosition]);
+    // `toastOptions` is usually inline, so its durations are compared by value.
+  }, [visibleToasts, toastLimit, maxPending, dropPolicy, toasterId, defaultPosition, durationsKey(durationsOf(toastOptions))]);
 
   // Read through a ref, so `endPause` keeps its identity while a press pauses
   // the queue. Depending on `pausedAt` made it a new function on every pause,
@@ -331,7 +352,7 @@ export function useToaster({
     const stale: string[] = [];
     for (const toast of toasts) {
       if (toast.dismissed) continue;
-      if (waited.has(toast.id) && !visibleSince.has(toast.id) && isShortLived(toast)) {
+      if (waited.has(toast.id) && !visibleSince.has(toast.id) && isShortLived(toast, state.settings)) {
         const age = now - toast.createdAt - (creditRef.current[toast.id] ?? 0);
         if (age >= (toast.duration ?? 0)) {
           stale.push(toast.id);
