@@ -38,7 +38,7 @@ export function resolveDuration(
 export const defaultTimeouts: Record<ToastType, number> = {
   blank: 4000,
   error: 4000,
-  success: 2000,
+  success: 4000,
   loading: Infinity,
   info: 4000,
   warning: 4000,
@@ -46,30 +46,53 @@ export const defaultTimeouts: Record<ToastType, number> = {
 };
 
 /**
- * rht's motion, translated from CSS curves into Reanimated easings.
- *
- * cubic-bezier(.21,1.02,.73,1) overshoots (y > 1) — it is a back/soft-out curve,
- * and it is the single biggest contributor to the "hot" feel. Exit uses a
- * *different* curve on purpose: cubic-bezier(.06,.71,.55,1) decelerates away
- * instead of bouncing back, because a dismissal that springs looks like a
- * rejection rather than a completion.
+ * Motion: toasts arrive from their edge with a small scale (0.96 to 1) on an
+ * ease-out, and leave in about 70% of that time on an accelerating curve.
+ * Stack shifts use a spring, so a shift that is retargeted keeps its speed.
+ * react-hot-toast's own numbers are `animation="hot"` (see presets.ts).
  */
 export const defaultMotion: MotionConfig = {
-  queueShift: 230,
-  enter: 350,
-  exit: 400,
-  iconPop: 300,
-  iconPopDelay: 120,
+  queueShift: 320,
+  enter: 320,
+  exit: 210,
+  iconPop: 260,
+  iconPopDelay: 0,
   stagger: 320,
   staggerMax: 900,
-  enterEasing: Easing.bezier(0.21, 1.02, 0.73, 1),
-  exitEasing: Easing.bezier(0.06, 0.71, 0.55, 1),
-  iconEasing: Easing.bezier(0.175, 0.885, 0.32, 1.275),
-  enterTranslate: 0.2,
-  exitTranslate: 0.15,
-  enterScale: 0.6,
-  exitScale: 0.6,
+  enterEasing: Easing.bezier(0.22, 1, 0.36, 1),
+  exitEasing: Easing.bezier(0.4, 0, 1, 1),
+  iconEasing: Easing.bezier(0.22, 1, 0.36, 1),
+  enterTranslate: 0.4,
+  exitTranslate: 0.25,
+  enterScale: 0.96,
+  exitScale: 0.96,
+  stackSpring: { duration: 320, dampingRatio: 1 },
+  pressScale: 0.97,
+  pressIn: 100,
 };
+
+/**
+ * Reduce Motion: fades in place, no travel or scale, and the stack moves
+ * without a spring. Feedback stays; only the flight goes.
+ */
+export function reducedMotion(motion: MotionConfig): MotionConfig {
+  return {
+    ...motion,
+    enter: Math.min(motion.enter, 200),
+    exit: Math.min(motion.exit, 140),
+    enterEasing: Easing.bezier(0, 0, 0.58, 1),
+    exitEasing: Easing.bezier(0, 0, 0.58, 1),
+    enterTranslate: 0,
+    exitTranslate: 0,
+    enterScale: 1,
+    exitScale: 1,
+    iconPopDelay: 0,
+    iconPop: 0,
+    queueShift: 0,
+    stackSpring: { duration: 0, dampingRatio: 1 },
+    pressScale: 1,
+  };
+}
 
 export const defaultTheme: ToastTheme = {
   // Real glass ignores these on iOS 26+, but they define the fallback ladder

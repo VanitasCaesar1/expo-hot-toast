@@ -56,7 +56,8 @@ export function materialTheme(scheme: 'light' | 'dark'): ToastThemeOverride {
 /**
  * How toasts come and go.
  *
- * - `hot`: react-hot-toast's overshooting pop, the default.
+ * - default (undefined): from the edge, 0.96 to 1, quick exit.
+ * - `hot`: react-hot-toast's exact motion: an overshooting pop from 0.6.
  * - `slide`: in from the edge by its full height, no scale.
  * - `fade`: in place, opacity only.
  * - `pop`: from small to full size, in place.
@@ -66,6 +67,21 @@ export type ToastAnimation = 'hot' | 'slide' | 'fade' | 'pop' | 'none';
 
 export function animationMotion(animation: ToastAnimation | undefined): Partial<MotionConfig> | undefined {
   switch (animation) {
+    case 'hot':
+      return {
+        queueShift: 230,
+        enter: 350,
+        exit: 400,
+        iconPop: 300,
+        iconPopDelay: 120,
+        enterEasing: Easing.bezier(0.21, 1.02, 0.73, 1),
+        exitEasing: Easing.bezier(0.06, 0.71, 0.55, 1),
+        iconEasing: Easing.bezier(0.175, 0.885, 0.32, 1.275),
+        enterTranslate: 0.2,
+        exitTranslate: 0.15,
+        enterScale: 0.6,
+        exitScale: 0.6,
+      };
     case 'slide':
       return {
         enterTranslate: 1.3,
@@ -82,7 +98,7 @@ export function animationMotion(animation: ToastAnimation | undefined): Partial<
     case 'pop':
       return { enterTranslate: 0, exitTranslate: 0, enterScale: 0.7, exitScale: 0.85, enter: 320, exit: 220 };
     case 'none':
-      return { enter: 0, exit: 0, queueShift: 0, iconPop: 0, iconPopDelay: 0, enterTranslate: 0, exitTranslate: 0, enterScale: 1, exitScale: 1 };
+      return { enter: 0, exit: 0, queueShift: 0, iconPop: 0, iconPopDelay: 0, enterTranslate: 0, exitTranslate: 0, enterScale: 1, exitScale: 1, stackSpring: { duration: 0, dampingRatio: 1 }, pressScale: 1 };
     default:
       return undefined;
   }

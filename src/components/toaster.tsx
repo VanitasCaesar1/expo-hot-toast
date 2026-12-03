@@ -102,7 +102,7 @@ export interface ToasterProps {
    * `'material'` picks one everywhere. `theme` is laid over it.
    */
   preset?: ToasterPreset;
-  /** How toasts come and go: `'hot'` (default), `'slide'`, `'fade'`, `'pop'` or `'none'`. */
+  /** How toasts come and go. Default: from the edge, 0.96 to 1. Or `'hot'` (react-hot-toast's exact pop), `'slide'`, `'fade'`, `'pop'`, `'none'`. */
   animation?: ToastAnimation;
   /** Icons for each type, and the close button, in place of the built-in glyphs. */
   icons?: ToastIcons;

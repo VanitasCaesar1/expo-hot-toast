@@ -344,13 +344,13 @@ export type DismissReason =
 /* ------------------------------------------------------------------ */
 
 export interface MotionConfig {
-  /** Sibling push when the queue reflows. rht: 230ms. */
+  /** Settle time for a stack shift, in ms. Also used where a plain timing is needed. */
   queueShift: number;
-  /** Enter duration. rht: 350ms. */
+  /** Enter duration. */
   enter: number;
-  /** Exit duration. rht: 400ms. */
+  /** Exit duration. About 70% of the enter: leaving is quicker than arriving. */
   exit: number;
-  /** Icon pop. rht: 300ms with a 120ms delay. */
+  /** Icon scale-in, on the content's clock. */
   iconPop: number;
   iconPopDelay: number;
   /**
@@ -369,15 +369,24 @@ export interface MotionConfig {
    * factory and `Easing.linear` returns a plain function; the union is real.
    */
   enterEasing: NonNullable<WithTimingConfig['easing']>;
-  /** Deliberately different from enter: exits decelerate away, they don't bounce. */
+  /** Exits accelerate away. */
   exitEasing: NonNullable<WithTimingConfig['easing']>;
   iconEasing: NonNullable<WithTimingConfig['easing']>;
-  /** Enter travel as a fraction of the toast's own height. rht: 0.2. */
+  /** Enter travel from the toast's edge, as a fraction of its own height. */
   enterTranslate: number;
-  /** Exit travel. rht: 0.15 — shallower than enter, on purpose. */
+  /** Exit travel back toward the edge. */
   exitTranslate: number;
   enterScale: number;
   exitScale: number;
+  /**
+   * Stack shifts and fan-out: a spring that keeps its speed when retargeted.
+   * `duration` is how long it takes to look settled; `dampingRatio` 1 means no bounce.
+   */
+  stackSpring: { duration: number; dampingRatio: number };
+  /** Scale a pressed toast sinks to. */
+  pressScale: number;
+  /** How long the press takes to sink, in ms. */
+  pressIn: number;
 }
 
 export interface GlassConfig {
