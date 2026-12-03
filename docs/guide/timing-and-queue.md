@@ -67,8 +67,10 @@ elsewhere and have places of their own, so a burst of toasts never pushes an
 offline banner off the screen.
 
 Errors, and toasts with `important: true`, don't wait. They show at once, and
-the toast that arrived last among those showing goes back to wait for them: it
-plays its exit, waits with its timer paused, and returns with its full time.
+the toast that arrived last among those showing makes way: if it is short-lived
+it is dismissed with the reason `'overflow'`; a loading toast, one with an action,
+or one that never times out plays its exit, waits with its timer paused, and
+returns with its full time.
 
 ```tsx
 toast.error('Payment failed');                   // goes ahead of the queue

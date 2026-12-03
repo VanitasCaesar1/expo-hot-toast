@@ -103,9 +103,19 @@ function applyDropPolicy(toasts: Toast[], settings: ToasterSettings): Toast[] {
   bySlot.forEach((newestFirst) => {
     const excess = newestFirst.length - capacity;
     if (excess <= 0) return;
-    // The store is newest first, so the end of this list is the longest
-    // waiting toast: 'oldest' drops it, 'newest' drops the latest arrival.
-    const dropped = settings.dropPolicy === 'oldest' ? newestFirst.slice(-excess) : newestFirst.slice(0, excess);
+    // 'newest' drops the latest arrival. 'oldest' drops the longest waiting
+    // toast that is not on screen, and only reaches for one that is once
+    // nothing is waiting: an old error holding a place is not "older" than
+    // the toasts queued behind it.
+    let dropped: Toast[];
+    if (settings.dropPolicy === 'oldest') {
+      const shown = onScreen(newestFirst, settings.visibleToasts);
+      const waiting = newestFirst.filter((t) => !shown.has(t.id));
+      const showing = newestFirst.filter((t) => shown.has(t.id));
+      dropped = [...waiting.reverse(), ...showing.reverse()].slice(0, excess);
+    } else {
+      dropped = newestFirst.slice(0, excess);
+    }
     dropped.forEach((t) => doomed.add(t.id));
   });
 
@@ -160,6 +170,52 @@ export function onScreen(newestFirst: Toast[], cap: number): Set<string> {
   return new Set([...ahead, ...rest].map((t) => t.id));
 }
 
+/**
+ * Whether a toast is fine to lose when a newer one takes its place: it has a
+ * finite duration and nothing to come back for. Loading toasts, toasts with
+ * an action or a cancel (a countdown belongs to an action), and ones that never time out wait for
+ * their turn instead.
+ */
+export function isShortLived(t: Toast): boolean {
+  if (t.duration === undefined || !Number.isFinite(t.duration)) return false;
+  if (t.type === 'loading') return false;
+  return !t.action && !t.cancel;
+}
+
+/**
+ * Dismiss, as `overflow`, the short-lived toasts that a change pushed off
+ * screen: on screen in `before`'s live toasts, not in `after`'s. Persistent
+ * ones stay, and wait in the queue for room. Returns `after` itself when
+ * nothing was pushed out.
+ */
+function retireDisplaced(before: Toast[], after: Toast[], settings: ToasterSettings): Toast[] {
+  const fallback = settings.defaultPosition ?? 'top-center';
+  const cap = settings.visibleToasts;
+  const slots = (list: Toast[]) => {
+    const bySlot = new Map<string, Toast[]>();
+    for (const t of list) {
+      if (t.dismissed) continue;
+      const slot = toastSlot(t, fallback);
+      const group = bySlot.get(slot);
+      if (group) group.push(t);
+      else bySlot.set(slot, [t]);
+    }
+    return bySlot;
+  };
+  const shownBefore = new Set<string>();
+  slots(before).forEach((group) => onScreen(group, cap).forEach((id) => shownBefore.add(id)));
+  const shownAfter = new Set<string>();
+  slots(after).forEach((group) => onScreen(group, cap).forEach((id) => shownAfter.add(id)));
+
+  let changed = false;
+  const next = after.map((t) => {
+    if (t.dismissed || !shownBefore.has(t.id) || shownAfter.has(t.id) || !isShortLived(t)) return t;
+    changed = true;
+    return { ...t, visible: false, dismissed: true, dismissReason: 'overflow' as const };
+  });
+  return changed ? next : after;
+}
+
 /** `credit` without the entries for `ids`, or `credit` itself when none held one. */
 function withoutCredit(credit: Readonly<Record<string, number>>, ids: string[]): Readonly<Record<string, number>> {
   if (!ids.some((id) => id in credit)) return credit;
@@ -168,16 +224,18 @@ function withoutCredit(credit: Readonly<Record<string, number>>, ids: string[]):
   return next;
 }
 
+/** A list with a new arrival at the front: displaced short-lived toasts leave, then the drop policy applies. */
+function arrive(list: Toast[], state: ToasterState): Toast[] {
+  return applyDropPolicy(retireDisplaced(state.toasts, list, state.settings), state.settings);
+}
+
 export function reducer(state: ToasterState, action: Action): ToasterState {
   switch (action.type) {
     case ActionType.ADD_TOAST:
       return {
         ...state,
         pauseCredit: withoutCredit(state.pauseCredit, [action.toast.id]),
-        toasts: applyDropPolicy(
-          [action.toast, ...state.toasts],
-          state.settings,
-        ),
+        toasts: arrive([action.toast, ...state.toasts], state),
       };
 
     case ActionType.UPDATE_TOAST:
@@ -202,7 +260,7 @@ export function reducer(state: ToasterState, action: Action): ToasterState {
         return {
           ...state,
           pauseCredit: withoutCredit(state.pauseCredit, [toast.id]),
-          toasts: applyDropPolicy([{ ...existing, ...toast }, ...state.toasts.filter((t) => t.id !== toast.id)], state.settings),
+          toasts: arrive([{ ...existing, ...toast }, ...state.toasts.filter((t) => t.id !== toast.id)], state),
         };
       }
       if (existing) {
@@ -214,7 +272,7 @@ export function reducer(state: ToasterState, action: Action): ToasterState {
       }
       return {
         ...state,
-        toasts: applyDropPolicy([toast, ...state.toasts], state.settings),
+        toasts: arrive([toast, ...state.toasts], state),
       };
     }
 

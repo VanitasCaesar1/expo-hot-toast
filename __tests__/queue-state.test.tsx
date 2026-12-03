@@ -57,7 +57,7 @@ describe('a toast pushed back into the queue', () => {
   it('is not drawn again when the overflow drops it', () => {
     const { result } = renderHook(() => useToaster({ visibleToasts: 1, maxPending: 1, exitDuration: EXIT }));
     act(() => {
-      toast('t0', { duration: 60_000 });
+      toast.loading('t0');
     });
     act(() => {
       toast.error('t1', { duration: 60_000 });
@@ -203,7 +203,7 @@ describe('newest in front', () => {
     const { result } = renderHook(() => useToaster({ visibleToasts: 1, exitDuration: EXIT }));
     act(() => {
       toast('A', { id: 'a', duration: 60_000 });
-      toast('B', { duration: 60_000 });
+      toast('B', { duration: Infinity });
     });
     act(() => toast.dismiss('a'));
     act(() => {

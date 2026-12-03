@@ -8,6 +8,7 @@ import {
   dispatch,
   getState,
   onScreen,
+  isShortLived,
   retainToaster,
   setSettings,
   toastSlot,
@@ -292,6 +293,10 @@ export function useToaster({
    * like a dismissed toast instead of vanishing on the spot.
    */
   const displacedAt = useRef(new Map<string, number>()).current;
+  /** Toasts that have sat in the pending list, the only ones that can go stale. */
+  const waited = useRef(new Set<string>()).current;
+  /** Short-lived toasts found to have outwaited their duration on the last split. */
+  const staleRef = useRef<string[]>([]);
   // Bumped when a displaced toast's exit is over, to drop it from the render.
   const [exitTick, setExitTick] = useState(0);
 
@@ -319,20 +324,33 @@ export function useToaster({
     };
 
     // Which live toasts hold a place, slot by slot: the newest, jumpers first.
+    // A short-lived toast that waited past its own duration is not shown
+    // stale: it is retired as `overflow` (see the effect below) and holds no
+    // place meanwhile.
     const bySlot = new Map<string, Toast[]>();
+    const stale: string[] = [];
     for (const toast of toasts) {
       if (toast.dismissed) continue;
+      if (waited.has(toast.id) && !visibleSince.has(toast.id) && isShortLived(toast)) {
+        const age = now - toast.createdAt - (creditRef.current[toast.id] ?? 0);
+        if (age >= (toast.duration ?? 0)) {
+          stale.push(toast.id);
+          continue;
+        }
+      }
       const pos = slotOf(toast);
       const list = bySlot.get(pos);
       if (list) list.push(toast);
       else bySlot.set(pos, [toast]);
     }
+    staleRef.current = stale;
     const shown = new Set<string>();
     bySlot.forEach((list) => onScreen(list, cap).forEach((id) => shown.add(id)));
     // Shown on this render, to be given their stagger oldest first below.
     const arrived: Toast[] = [];
 
     for (const toast of toasts) {
+      if (stale.includes(toast.id)) continue;
       // A dismissed toast is leaving: it no longer holds a slot, so the next
       // toast moves up at once instead of waiting for the exit to finish. It
       // is still rendered, in place, if it was on screen. One pushed back
@@ -351,6 +369,7 @@ export function useToaster({
         // it leaves with an exit rather than vanishing.
         if (visibleSince.delete(toast.id)) displacedAt.set(toast.id, now);
         if (exiting(toast.id)) vis.push(asQueued(toast));
+        waited.add(toast.id);
         pen.push(toast);
         continue;
       }
@@ -392,8 +411,11 @@ export function useToaster({
     }
 
     // Prune ids that have left the store, or these grow forever.
-    if (visibleSince.size + displacedAt.size > toasts.length) {
+    if (visibleSince.size + displacedAt.size + waited.size > toasts.length) {
       const live = new Set(toasts.map((t) => t.id));
+      waited.forEach((id) => {
+        if (!live.has(id)) waited.delete(id);
+      });
       visibleSince.forEach((_at, id) => {
         if (!live.has(id)) visibleSince.delete(id);
       });
@@ -408,7 +430,13 @@ export function useToaster({
     return { visible: vis, pending: pen };
     // `exitTick` re-runs this once a displaced toast's exit is over.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [toasts, state.settings.visibleToasts, visibleSince, queuedCopies, displacedAt, exitDuration, exitTick, motion, shownAs]);
+  }, [toasts, state.settings.visibleToasts, visibleSince, queuedCopies, displacedAt, waited, exitDuration, exitTick, motion, shownAs]);
+
+  // The stale ones found by the split are dismissed as `overflow`: never shown.
+  useEffect(() => {
+    for (const id of staleRef.current) toast.dismiss(id, toasterId, 'overflow');
+    staleRef.current = [];
+  }, [visible, toasterId]);
 
   // Once the earliest displaced toast's exit is over, re-render to drop it.
   useEffect(() => {

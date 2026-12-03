@@ -468,12 +468,15 @@ describe('useToaster — visible cap', () => {
   });
 });
 
+// An action keeps a toast from being dismissed as overflow: it waits and comes back.
+const UNDO = { label: 'Undo', onPress: () => {} };
+
 describe('useToaster — pending buffer', () => {
   it('arms no timer for a pending toast, so it cannot expire unseen', () => {
     const { result } = renderHook(() => useToaster({ visibleToasts: 1, maxPending: 10 }));
 
     act(() => {
-      toast('queued', { duration: 500 });
+      toast('queued', { duration: 500, action: UNDO });
       toast('front');
     });
 
@@ -558,7 +561,7 @@ describe('useToaster — pending buffer', () => {
     );
 
     act(() => {
-      toast('queued', { duration: DURATION });
+      toast('queued', { duration: DURATION, action: UNDO });
       toast('front', { duration: 60_000 });
     });
     expect(result.current.pending.map((t) => t.message)).toEqual(['queued']);
@@ -608,7 +611,7 @@ describe('useToaster — pending buffer', () => {
     );
 
     act(() => {
-      toast('queued', { duration: DURATION });
+      toast('queued', { duration: DURATION, action: UNDO });
       toast('front', { duration: 60_000 });
     });
     expect(result.current.pending.map((t) => t.message)).toEqual(['queued']);
@@ -646,7 +649,7 @@ describe('useToaster — pending buffer', () => {
 });
 
 describe('useToaster — bursts', () => {
-  it('shows the newest of a burst; the older ones wait and come back', () => {
+  it('shows the newest of a burst; the older ones are dismissed as overflow, not replayed', () => {
     const { result } = renderHook(() => useToaster({ visibleToasts: 3, maxPending: 10, exitDuration: 400 }));
     act(() => {
       for (let n = 1; n <= 5; n++) toast(`Item ${n}`, { duration: 60_000 });
@@ -657,15 +660,18 @@ describe('useToaster — bursts', () => {
       ['Item 4', false],
       ['Item 3', false],
     ]);
-    expect(result.current.pending.map((t) => t.message)).toEqual(['Item 2', 'Item 1']);
+    expect(result.current.pending).toEqual([]);
+    expect(
+      getState().toasts.filter((t) => t.dismissReason === 'overflow').map((t) => t.message),
+    ).toEqual(['Item 2', 'Item 1']);
 
-    // The front one is dismissed, and the newest waiting one comes back behind the rest.
+    // The front one is dismissed, and nothing older comes back behind the rest.
     act(() => toast.dismiss(result.current.toasts.find((t) => t.message === 'Item 5')!.id));
-    expect(result.current.toasts.filter((t) => !t.dismissed).map((t) => t.message)).toEqual(['Item 4', 'Item 3', 'Item 2']);
-    expect(result.current.pending.map((t) => t.message)).toEqual(['Item 1']);
+    expect(result.current.toasts.filter((t) => !t.dismissed).map((t) => t.message)).toEqual(['Item 4', 'Item 3']);
+    expect(result.current.pending).toEqual([]);
   });
 
-  it('lets an error go ahead of the queue; the oldest showing waits for it, with an exit', () => {
+  it('lets an error go ahead of the queue; the oldest showing is dismissed as overflow, with an exit', () => {
     const { result } = renderHook(() => useToaster({ visibleToasts: 2, maxPending: 10, exitDuration: 400 }));
     act(() => {
       toast('first', { duration: 60_000 });
@@ -677,20 +683,20 @@ describe('useToaster — bursts', () => {
     });
 
     // Still drawn, flagged queued, so a renderer plays its exit.
-    expect(result.current.toasts.map((t) => [t.message, !!t.queued])).toEqual([
+    expect(result.current.toasts.map((t) => [t.message, !!t.dismissed])).toEqual([
       ['Payment failed', false],
       ['waiting', false],
       ['second', true],
     ]);
-    expect(result.current.pending.map((t) => t.message)).toEqual(['second', 'first']);
+    expect(result.current.pending).toEqual([]);
 
     act(() => {
       jest.advanceTimersByTime(450);
     });
-    // Its exit is over: it waits off screen, its timer paused.
+    // Its exit is over, and it does not come back.
     expect(result.current.toasts.map((t) => t.message)).toEqual(['Payment failed', 'waiting']);
     act(() => toast.dismiss(result.current.toasts[0]!.id));
-    expect(result.current.toasts.filter((t) => !t.dismissed).map((t) => t.message)).toEqual(['waiting', 'second']);
+    expect(result.current.toasts.filter((t) => !t.dismissed).map((t) => t.message)).toEqual(['waiting']);
   });
 
   it('lets an important toast go ahead of the queue too', () => {
@@ -711,7 +717,7 @@ describe('useToaster — bursts', () => {
     // The oldest were dropped, and the newest show.
     expect(live.map((t) => t.message)).toEqual(['t17', 't16', 't15']);
     expect(getState().toasts.filter((t) => t.dismissReason === 'overflow').map((t) => t.message)).toEqual(
-      ['t4', 't3', 't2', 't1', 't0'],
+      Array.from({ length: 15 }, (_, n) => `t${14 - n}`),
     );
     // Dropped toasts that were never shown are not drawn at all.
     expect(result.current.toasts.some((t) => t.dismissReason === 'overflow')).toBe(false);
@@ -726,7 +732,7 @@ describe('useToaster — overflow', () => {
   const push = (region: string, messages: string[]) =>
     act(() => {
       messages.forEach((message) => {
-        toast(message, { toasterId: region, duration: 60_000 });
+        toast(message, { toasterId: region, duration: Infinity });
       });
     });
 
@@ -1081,7 +1087,7 @@ describe('useToaster — demotion and re-promotion', () => {
     // was dismissed on the tick it reappeared.
     const { result } = renderHook(() => useToaster({ visibleToasts: 1 }));
     act(() => {
-      toast('first', { duration: 3000 });
+      toast('first', { duration: 3000, action: UNDO });
     });
     act(() => {
       jest.advanceTimersByTime(2000);
@@ -1188,7 +1194,7 @@ describe('useToaster — returning from the background', () => {
     const app = captureAppState();
     const { result } = renderHook(() => useToaster({ visibleToasts: 1 }));
     act(() => {
-      toast('waiting', { duration: 1000 });
+      toast('waiting', { duration: 1000, action: UNDO });
       toast('front', { duration: 'infinite' });
     });
 

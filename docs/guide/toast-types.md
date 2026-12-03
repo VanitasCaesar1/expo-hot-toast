@@ -117,5 +117,6 @@ toast('Draft saved', {
 ```
 
 `reason` is one of `'timeout'`, `'swipe'`, `'tap'`, `'close'`, `'action'`,
-`'overflow'` or `'programmatic'`. The first reason wins: a toast that timed out
+`'overflow'` or `'programmatic'`. `'overflow'` is a short-lived toast that a newer
+one pushed out, or that waited past its own duration. The first reason wins: a toast that timed out
 and was then swiped reports `'timeout'`.
