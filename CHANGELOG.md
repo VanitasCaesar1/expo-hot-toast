@@ -100,12 +100,14 @@ Initial release.
 - **Surfaces fade with their content** everywhere but Liquid Glass, which
   cannot fade and dematerializes instead. Before, the text left first and an
   empty frosted or opaque pill shrank away for the rest of the exit.
-- **A queue, first come, first shown**: `visibleToasts` (default 3) per
-  position. The rest wait their turn with their timers unarmed and move up in
-  the order they arrived; errors and `important` toasts go ahead. Banners, the
-  HUD and the island have places of their own. Nothing is evicted until `visibleToasts + maxPending` is
-  exceeded, and even then the victim plays its exit and reports
-  `dismissReason: 'overflow'`.
+- **A queue**: `visibleToasts` (default 3) per position. Toasts that wait (a
+  loading toast, one with an action, or one that never times out) do so with
+  their timers unarmed; errors and `important` toasts go ahead. Banners, the
+  HUD and the island have places of their own. Whether a toast times out
+  counts the Toaster's `toastOptions` durations, so a plain `toast('Saved')`
+  pushed off screen leaves as overflow rather than coming back later. Past
+  `visibleToasts + maxPending`, `dropPolicy` picks a waiting toast to drop,
+  which plays its exit and reports `dismissReason: 'overflow'`.
 - **Timing that respects the reader.** Deadline is
   `duration + pauseDuration + stagger - enter`, measured from when a toast became
   *visible* rather than created, so a queued toast that waited longer than its

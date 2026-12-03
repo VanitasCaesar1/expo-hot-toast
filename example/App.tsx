@@ -433,7 +433,7 @@ function Screen() {
 
         <Section
           header="Queue"
-          footer="Three toasts show at once; the rest wait and move up as space frees. Stacked tucks them behind the newest; press to fan them out."
+          footer="The newest three show and the older two leave. Stacked tucks them behind the newest; tap to fan them out."
           colors={colors}
         >
           <Row
