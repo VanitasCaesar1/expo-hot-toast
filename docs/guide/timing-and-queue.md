@@ -10,7 +10,7 @@ order: 5
 | Type | Default |
 |---|---|
 | `toast()`, `toast.error()`, `toast.custom()` | 4000 ms |
-| `toast.success()` | 2000 ms |
+| `toast.success()` | 4000 ms |
 | `toast.loading()` | until it is updated or dismissed |
 
 Set `duration` to a number of milliseconds, or to a preset:

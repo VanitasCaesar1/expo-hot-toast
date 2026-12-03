@@ -24,7 +24,7 @@ Each returns the toast's id, a string.
 | Call | Icon | Default duration | Haptic |
 |---|---|---|---|
 | `toast()` | none | 4 s | none |
-| `toast.success()` | check, drawn in | 2 s | light |
+| `toast.success()` | check, drawn in | 4 s | light |
 | `toast.error()` | circle with a mark | 4 s | firm |
 | `toast.info()` | circle with an i | 4 s | none |
 | `toast.warning()` | triangle with a mark | 4 s | warning |

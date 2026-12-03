@@ -37,7 +37,7 @@ Pass these as the second argument to `toast()`, or as defaults in
 
 | Option | Type | Default | |
 |---|---|---|---|
-| `duration` | `number`, `'short'`, `'long'` or `'infinite'` | 4000; success 2000; loading infinite | Milliseconds, or 2000 / 4500 / never |
+| `duration` | `number`, `'short'`, `'long'` or `'infinite'` | 4000; loading infinite | Milliseconds, or 2000 / 4500 / never |
 | `position` | `ToastPosition` | the Toaster's | One of the six positions |
 | `toasterId` | `string` | `'default'` | Which Toaster shows it |
 | `dedupeKey` | `string` | none | Skip this toast if one with the same key is on screen, and count the repeat |
