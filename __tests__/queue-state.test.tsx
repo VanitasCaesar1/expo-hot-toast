@@ -198,8 +198,8 @@ describe('slots', () => {
   });
 });
 
-describe('first come, first shown', () => {
-  it('a toast brought back by id waits behind the one that moved up', () => {
+describe('newest in front', () => {
+  it('a toast brought back by id is news again and takes the place', () => {
     const { result } = renderHook(() => useToaster({ visibleToasts: 1, exitDuration: EXIT }));
     act(() => {
       toast('A', { id: 'a', duration: 60_000 });
@@ -209,10 +209,10 @@ describe('first come, first shown', () => {
     act(() => {
       toast('A again', { id: 'a', duration: 60_000 });
     });
-    // B keeps the place it moved up into; A, news again, waits its turn.
+    // A, news again, is the newest and takes the place; B waits.
     const showing = result.current.toasts.filter((t) => !t.dismissed && !t.queued).map((t) => t.message);
-    expect(showing).toEqual(['B']);
-    expect(result.current.pending.map((t) => t.message)).toEqual(['A again']);
+    expect(showing).toEqual(['A again']);
+    expect(result.current.pending.map((t) => t.message)).toEqual(['B']);
   });
 
   it('spreads out deadlines that meet after a pause', () => {

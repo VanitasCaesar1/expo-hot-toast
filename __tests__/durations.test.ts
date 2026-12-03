@@ -17,7 +17,6 @@ const baseToast = (over: Partial<Toast> = {}): Toast => ({
   // Derived by the queue in production: the anchor the toast resolved to, and its
   // place in that anchor's stack.
   resolvedPosition: 'top-center',
-  depth: 0,
   createdAt: Date.now(),
   visible: true,
   dismissed: false,

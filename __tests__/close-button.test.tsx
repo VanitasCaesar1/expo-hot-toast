@@ -130,7 +130,6 @@ describe('close button', () => {
       // derives have to be supplied: the resolved anchor, and its place in that
       // anchor's stack.
       resolvedPosition: 'top-center',
-      depth: 0,
       createdAt: Date.now(),
       visible: true,
       dismissed: false,
@@ -175,7 +174,6 @@ describe('close button', () => {
             message: 'tinted',
             pauseDuration: 0,
             resolvedPosition: 'top-center',
-            depth: 0,
             createdAt: Date.now(),
             visible: true,
             dismissed: false,

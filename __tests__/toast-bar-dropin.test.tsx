@@ -31,7 +31,6 @@ const makeToast = (overrides: Partial<Toast> = {}): Toast => ({
   message: 'hello',
   pauseDuration: 0,
   resolvedPosition: 'top-center',
-  depth: 0,
   createdAt: 0,
   visible: true,
   dismissed: false,

@@ -27,7 +27,6 @@ const baseToast = (over: Partial<Toast> = {}): Toast => ({
   // Derived by the queue in production: the anchor the toast resolved to, and
   // its place in that anchor's stack.
   resolvedPosition: 'top-center',
-  depth: 0,
   createdAt: Date.now(),
   visible: true,
   dismissed: false,
@@ -62,6 +61,7 @@ describe('reducer', () => {
   const initial: ToasterState = {
     toasts: [],
     pausedAt: undefined,
+    pauseCredit: {},
     settings: { visibleToasts: 3, maxPending: 10, dropPolicy: 'oldest' },
   };
 
@@ -161,7 +161,21 @@ describe('reducer', () => {
     state = reducer(state, { type: ActionType.END_PAUSE, time: t0 + 2_500 });
 
     expect(state.pausedAt).toBeUndefined();
-    expect(state.toasts[0]!.pauseDuration).toBe(2_500);
+    expect(state.pauseCredit.a).toBe(2_500);
+  });
+
+  it('START_PAUSE and END_PAUSE leave every toast object untouched', () => {
+    const t0 = 1_000_000;
+    const a = baseToast({ id: 'a', createdAt: t0 - 1 });
+    const b = baseToast({ id: 'b', createdAt: t0 - 2 });
+    let state = reducer(initial, { type: ActionType.ADD_TOAST, toast: a });
+    state = reducer(state, { type: ActionType.ADD_TOAST, toast: b });
+    const before = state.toasts;
+    state = reducer(state, { type: ActionType.START_PAUSE, time: t0 });
+    expect(state.toasts).toBe(before);
+    state = reducer(state, { type: ActionType.END_PAUSE, time: t0 + 100 });
+    expect(state.toasts).toBe(before);
+    expect(state.toasts[0]).toBe(before[0]);
   });
 
   it('END_PAUSE keeps the object of a toast it credits nothing', () => {
@@ -177,7 +191,8 @@ describe('reducer', () => {
     state = reducer(state, { type: ActionType.END_PAUSE, time: t0 + 2_500 });
 
     expect(state.toasts.find((t) => t.id === 'late')).toBe(before);
-    expect(state.toasts.find((t) => t.id === 'early')!.pauseDuration).toBe(2_500);
+    expect(state.pauseCredit.early).toBe(2_500);
+    expect(state.pauseCredit.late).toBeUndefined();
   });
 
   it('dismisses every toast when given no id', () => {

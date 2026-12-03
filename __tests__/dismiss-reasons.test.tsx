@@ -46,6 +46,7 @@ describe('dismiss reasons', () => {
   const empty: ToasterState = {
     toasts: [],
     pausedAt: undefined,
+    pauseCredit: {},
     settings: { visibleToasts: 3, maxPending: 10, dropPolicy: 'oldest' },
   };
 
@@ -57,7 +58,6 @@ describe('dismiss reasons', () => {
     // Normally derived by the queue: the anchor the toast resolved to, and its
     // place in that anchor's stack.
     resolvedPosition: 'top-center',
-    depth: 0,
     createdAt: Date.now(),
     visible: true,
     dismissed: false,

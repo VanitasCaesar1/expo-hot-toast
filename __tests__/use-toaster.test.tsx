@@ -272,8 +272,8 @@ describe('useToaster — pausing', () => {
     });
 
     // The paused span is only banked on resume: START_PAUSE records the instant,
-    // END_PAUSE is what credits it to every toast's pauseDuration.
-    expect(only(result.current.toasts).pauseDuration).toBe(10_000);
+    // END_PAUSE is what credits it to every toast.
+    expect(getState().pauseCredit[only(result.current.toasts).id]).toBe(10_000);
 
     // The resumed budget is the same one the toast started with, minus the 500ms
     // that really elapsed before the pause began.
@@ -417,13 +417,11 @@ describe('useToaster — visible cap', () => {
       toast('three');
     });
 
-    // First come, first shown: the first two take the places, drawn newest
-    // first, and the third waits its turn. The array itself is never spliced:
-    // the over-cap toast is queued, not deleted, so it can still play an exit
-    // if it is evicted later.
-    expect(result.current.toasts.map((t) => t.message)).toEqual(['two', 'one']);
-    expect(result.current.toasts.map((t) => t.depth)).toEqual([0, 1]);
-    expect(result.current.pending.map((t) => t.message)).toEqual(['three']);
+    // Newest in front: the newest two take the places, drawn newest first, and
+    // the oldest waits. It is queued, not deleted, so it comes back when a place
+    // frees. 'one' was on screen when 'three' arrived, so it plays an exit.
+    expect(result.current.toasts.filter((t) => !t.queued).map((t) => t.message)).toEqual(['three', 'two']);
+    expect(result.current.pending.map((t) => t.message)).toEqual(['one']);
   });
 
   it('caps each position independently', () => {
@@ -435,8 +433,8 @@ describe('useToaster — visible cap', () => {
       toast('bottom a', { position: 'bottom-center' });
     });
 
-    expect(result.current.toasts.map((t) => t.message)).toEqual(['bottom a', 'top a']);
-    expect(result.current.pending.map((t) => t.message)).toEqual(['top b']);
+    expect(result.current.toasts.filter((t) => !t.queued).map((t) => t.message)).toEqual(['bottom a', 'top b']);
+    expect(result.current.pending.map((t) => t.message)).toEqual(['top a']);
   });
 
   it('fills two positions to the default cap of three with nothing left over', () => {
@@ -467,10 +465,6 @@ describe('useToaster — visible cap', () => {
       'bottom b',
       'bottom c',
     ]);
-    // Depth restarts per position, so the stagger — and the ordering that reads
-    // as "newest nearest the edge" — is computed against the toast's own stack.
-    expect(at('top-center').map((t) => t.depth).sort()).toEqual([0, 1, 2]);
-    expect(at('bottom-center').map((t) => t.depth).sort()).toEqual([0, 1, 2]);
   });
 });
 
@@ -479,8 +473,8 @@ describe('useToaster — pending buffer', () => {
     const { result } = renderHook(() => useToaster({ visibleToasts: 1, maxPending: 10 }));
 
     act(() => {
-      toast('front');
       toast('queued', { duration: 500 });
+      toast('front');
     });
 
     expect(result.current.toasts.map((t) => t.message)).toEqual(['front']);
@@ -504,8 +498,8 @@ describe('useToaster — pending buffer', () => {
     );
 
     act(() => {
-      toast('first');
       toast('behind it');
+      toast('first');
     });
 
     expect(result.current.toasts.map((t) => t.message)).toEqual(['first']);
@@ -520,8 +514,8 @@ describe('useToaster — pending buffer', () => {
     // the dismissed one is still drawn, playing its exit in place. Waiting for
     // the exit left the slot empty, and a burst could empty every slot.
     expect(result.current.toasts.map((t) => [t.message, t.dismissed])).toEqual([
-      ['behind it', false],
       ['first', true],
+      ['behind it', false],
     ]);
     expect(result.current.pending).toHaveLength(0);
     expect(getState().toasts).toHaveLength(2);
@@ -534,7 +528,6 @@ describe('useToaster — pending buffer', () => {
 
     // Removed, so the promoted toast is the front of the stack.
     expect(result.current.toasts.map((t) => t.message)).toEqual(['behind it']);
-    expect(only(result.current.toasts).depth).toBe(0);
     expect(jest.getTimerCount()).toBe(1);
   });
 
@@ -546,8 +539,8 @@ describe('useToaster — pending buffer', () => {
     );
 
     act(() => {
-      toast('first');
       toast('behind it');
+      toast('first');
     });
 
     act(() => {
@@ -565,8 +558,8 @@ describe('useToaster — pending buffer', () => {
     );
 
     act(() => {
-      toast('front', { duration: 60_000 });
       toast('queued', { duration: DURATION });
+      toast('front', { duration: 60_000 });
     });
     expect(result.current.pending.map((t) => t.message)).toEqual(['queued']);
 
@@ -615,8 +608,8 @@ describe('useToaster — pending buffer', () => {
     );
 
     act(() => {
-      toast('front', { duration: 60_000 });
       toast('queued', { duration: DURATION });
+      toast('front', { duration: 60_000 });
     });
     expect(result.current.pending.map((t) => t.message)).toEqual(['queued']);
 
@@ -653,26 +646,26 @@ describe('useToaster — pending buffer', () => {
 });
 
 describe('useToaster — bursts', () => {
-  it('plays a burst in the order it was fired: the first ones show, the rest wait', () => {
+  it('shows the newest of a burst; the older ones wait and come back', () => {
     const { result } = renderHook(() => useToaster({ visibleToasts: 3, maxPending: 10, exitDuration: 400 }));
     act(() => {
       for (let n = 1; n <= 5; n++) toast(`Item ${n}`, { duration: 60_000 });
     });
     // Drawn newest first, nearest the edge; nothing pushed off to come back.
     expect(result.current.toasts.map((t) => [t.message, !!t.queued])).toEqual([
+      ['Item 5', false],
+      ['Item 4', false],
       ['Item 3', false],
-      ['Item 2', false],
-      ['Item 1', false],
     ]);
-    expect(result.current.pending.map((t) => t.message)).toEqual(['Item 5', 'Item 4']);
+    expect(result.current.pending.map((t) => t.message)).toEqual(['Item 2', 'Item 1']);
 
-    // The first to arrive leaves first, and the next in line takes its place.
-    act(() => toast.dismiss(result.current.toasts.find((t) => t.message === 'Item 1')!.id));
+    // The front one is dismissed, and the newest waiting one comes back behind the rest.
+    act(() => toast.dismiss(result.current.toasts.find((t) => t.message === 'Item 5')!.id));
     expect(result.current.toasts.filter((t) => !t.dismissed).map((t) => t.message)).toEqual(['Item 4', 'Item 3', 'Item 2']);
-    expect(result.current.pending.map((t) => t.message)).toEqual(['Item 5']);
+    expect(result.current.pending.map((t) => t.message)).toEqual(['Item 1']);
   });
 
-  it('lets an error go ahead of the queue; the newest showing waits for it, with an exit', () => {
+  it('lets an error go ahead of the queue; the oldest showing waits for it, with an exit', () => {
     const { result } = renderHook(() => useToaster({ visibleToasts: 2, maxPending: 10, exitDuration: 400 }));
     act(() => {
       toast('first', { duration: 60_000 });
@@ -686,19 +679,18 @@ describe('useToaster — bursts', () => {
     // Still drawn, flagged queued, so a renderer plays its exit.
     expect(result.current.toasts.map((t) => [t.message, !!t.queued])).toEqual([
       ['Payment failed', false],
+      ['waiting', false],
       ['second', true],
-      ['first', false],
     ]);
-    expect(result.current.pending.map((t) => t.message)).toEqual(['waiting', 'second']);
+    expect(result.current.pending.map((t) => t.message)).toEqual(['second', 'first']);
 
     act(() => {
       jest.advanceTimersByTime(450);
     });
-    // Its exit is over: it waits off screen, its timer paused, ahead of the
-    // toast that arrived after it.
-    expect(result.current.toasts.map((t) => t.message)).toEqual(['Payment failed', 'first']);
+    // Its exit is over: it waits off screen, its timer paused.
+    expect(result.current.toasts.map((t) => t.message)).toEqual(['Payment failed', 'waiting']);
     act(() => toast.dismiss(result.current.toasts[0]!.id));
-    expect(result.current.toasts.filter((t) => !t.dismissed).map((t) => t.message)).toEqual(['second', 'first']);
+    expect(result.current.toasts.filter((t) => !t.dismissed).map((t) => t.message)).toEqual(['waiting', 'second']);
   });
 
   it('lets an important toast go ahead of the queue too', () => {
@@ -716,8 +708,8 @@ describe('useToaster — bursts', () => {
       for (let n = 0; n < 18; n++) toast(`t${n}`, { duration: 60_000 });
     });
     const live = result.current.toasts.filter((t) => !t.dismissed && !t.queued);
-    // The oldest were dropped, not the new ones, and the next in line show.
-    expect(live.map((t) => t.message)).toEqual(['t7', 't6', 't5']);
+    // The oldest were dropped, and the newest show.
+    expect(live.map((t) => t.message)).toEqual(['t17', 't16', 't15']);
     expect(getState().toasts.filter((t) => t.dismissReason === 'overflow').map((t) => t.message)).toEqual(
       ['t4', 't3', 't2', 't1', 't0'],
     );
@@ -746,8 +738,8 @@ describe('useToaster — overflow', () => {
     push('default', ['a', 'b', 'c']);
 
     // Capacity is 1 + 2 = 3, so nothing has been dropped yet: 1 visible, 2 queued.
-    expect(result.current.toasts.map((t) => t.message)).toEqual(['a']);
-    expect(result.current.pending.map((t) => t.message)).toEqual(['c', 'b']);
+    expect(result.current.toasts.map((t) => t.message)).toEqual(['c']);
+    expect(result.current.pending.map((t) => t.message)).toEqual(['b', 'a']);
     expect(getState().toasts.every((t) => !t.dismissed)).toBe(true);
   });
 
@@ -811,7 +803,6 @@ describe('useToaster — staggered deadlines', () => {
 
     // Newest-first, so 'second' sits at the front.
     expect(result.current.toasts.map((t) => t.message)).toEqual(['second', 'first']);
-    expect(result.current.toasts.map((t) => t.depth)).toEqual([0, 1]);
 
     const earlier = deadline(defaultTimeouts.blank, 0);
     const later = deadline(defaultTimeouts.blank, 1);
@@ -854,7 +845,6 @@ describe('useToaster — staggered deadlines', () => {
       toast('e');
     });
 
-    expect(result.current.toasts.map((t) => t.depth)).toEqual([0, 1, 2, 3, 4]);
 
     // The fifth would be 4 * 320 = 1280ms late, well past the 900ms ceiling.
     expect(4 * defaultMotion.stagger).toBeGreaterThan(defaultMotion.staggerMax);
@@ -1198,8 +1188,8 @@ describe('useToaster — returning from the background', () => {
     const app = captureAppState();
     const { result } = renderHook(() => useToaster({ visibleToasts: 1 }));
     act(() => {
-      toast('front', { duration: 'infinite' });
       toast('waiting', { duration: 1000 });
+      toast('front', { duration: 'infinite' });
     });
 
     app.resumeAfter(60_000);
