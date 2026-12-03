@@ -51,7 +51,7 @@ describe('bar render budget', () => {
     expect(renders['down below']).toBeGreaterThan(0);
   });
 
-  it('adding a toast renders each bar of its stack once, for its new place', () => {
+  it('adding a toast renders only the new bar', () => {
     render(<Toaster />);
     act(() => {
       show('one');
@@ -63,8 +63,9 @@ describe('bar render budget', () => {
       show('three');
     });
 
-    expect(renders.one).toBe(1);
-    expect(renders.two).toBe(1);
+    // The others read their new place from the Toaster's shared slots.
+    expect(renders.one ?? 0).toBe(0);
+    expect(renders.two ?? 0).toBe(0);
     expect(renders.three).toBe(1);
   });
 
@@ -87,7 +88,7 @@ describe('bar render budget', () => {
     expect(renders.front ?? 0).toBe(0);
   });
 
-  it('dismissing the front toast renders the others once each', () => {
+  it('dismissing the front toast renders none of the others', () => {
     render(<Toaster />);
     let front = '';
     act(() => {
@@ -101,8 +102,8 @@ describe('bar render budget', () => {
       toast.dismiss(front);
     });
 
-    expect(renders.back).toBe(1);
-    expect(renders.middle).toBe(1);
+    expect(renders.back ?? 0).toBe(0);
+    expect(renders.middle ?? 0).toBe(0);
   });
 
   it('pressing to pause renders no bar', () => {
@@ -120,7 +121,7 @@ describe('bar render budget', () => {
     expect(renders.two ?? 0).toBe(0);
   });
 
-  it('fanning out renders the tucked bars once and the front bar not at all', () => {
+  it('fanning out renders no bar', () => {
     render(<Toaster />);
     act(() => {
       show('back');
@@ -132,8 +133,8 @@ describe('bar render budget', () => {
     fireEvent.press(screen.getByText('front'));
 
     expect(renders.front ?? 0).toBe(0);
-    expect(renders.middle).toBe(1);
-    expect(renders.back).toBe(1);
+    expect(renders.middle ?? 0).toBe(0);
+    expect(renders.back ?? 0).toBe(0);
   });
 });
 

@@ -87,7 +87,7 @@ const makeToast = (overrides: Partial<Toast> = {}): Toast => ({
 /**
  * Mounts one bar and hands back the handles its internals expose: the gesture
  * callbacks, the two drag shared values, and the exit durations. The values
- * are found by declaration order: the bar's own height and expand values come
+ * are found by declaration order: the bar's own height, expand and slot values come
  * first, then the motion hook's `dragX` and `dragY`.
  */
 function mountBar(panThreshold: number, onDismiss: ToastBarProps['onDismiss'], atTop = false, overrides: Partial<Toast> = {}) {
@@ -126,8 +126,8 @@ function mountBar(panThreshold: number, onDismiss: ToastBarProps['onDismiss'], a
   let dragging = false;
 
   return {
-    dragX: shared[2]!,
-    dragY: shared[3]!,
+    dragX: shared[3]!,
+    dragY: shared[4]!,
     // A drag starts with onStart, as Gesture Handler does on activation, and
     // events carry both axes; a test names only the axis it is about.
     drag: (event: Partial<PanEvent>) => {

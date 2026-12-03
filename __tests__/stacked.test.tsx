@@ -12,6 +12,7 @@ import { __resetAccessibilityCache, useScreenReaderEnabled } from '../src/utils/
 const mock = stub;
 
 beforeEach(() => {
+  mock.__setLiveStyles(true);
   __resetStore();
   __resetIdCounter();
   __resetAccessibilityCache();
@@ -26,16 +27,6 @@ afterEach(() => {
 });
 
 type Host = { props: Record<string, any>; parent: Host | null };
-
-/** True when the toast showing `text` is tucked behind the front of a collapsed stack. */
-function tucked(text: string): boolean {
-  let node = screen.getByText(text, { includeHiddenElements: true }).parent as Host | null;
-  while (node) {
-    if (typeof node.props.accessibilityElementsHidden === 'boolean') return node.props.accessibilityElementsHidden;
-    node = node.parent;
-  }
-  throw new Error(`no toast content around "${text}"`);
-}
 
 /** The transform wrapper of the toast showing `text`. */
 function wrapperOf(text: string): Host {
@@ -67,6 +58,12 @@ function measureAll(height = 56) {
   });
 }
 
+/** True when the toast showing `text` sits tucked behind the front of a collapsed stack. */
+function tucked(text: string): boolean {
+  measureAll();
+  return place(text).scale < 1;
+}
+
 function three() {
   act(() => {
     toast('first');
@@ -92,29 +89,34 @@ describe('<Toaster> stacks by default', () => {
     expect(tucked('first')).toBe(false);
   });
 
-  it('renders toasts front first, so a screen reader meets them in screen order', () => {
+  const treeOrder = () =>
+    screen.getAllByText(/first|second|third/, { includeHiddenElements: true }).map((node) => node.props.children);
+
+  it('draws back to front with no z-index, so the front lands on top', () => {
     render(<Toaster />);
     three();
 
-    const order = screen.getAllByText(/first|second|third/, { includeHiddenElements: true }).map((node) => node.props.children);
-    expect(order).toEqual(['third', 'second', 'first']);
+    expect(treeOrder()).toEqual(['first', 'second', 'third']);
+    expect(place('third').zIndex).toBeUndefined();
   });
 
-  it('draws the front toast over the ones behind it', () => {
-    render(<Toaster />);
+  it('renders a list front first, so a screen reader meets the toasts in screen order', () => {
+    render(<Toaster stacked={false} />);
     three();
 
-    expect([place('third').zIndex, place('second').zIndex, place('first').zIndex]).toEqual([200, 198, 196]);
+    expect(treeOrder()).toEqual(['third', 'second', 'first']);
   });
 
   it('puts the oldest toast in front with reverseOrder', () => {
+    const treeOrder = () =>
+      screen.getAllByText(/first|second|third/, { includeHiddenElements: true }).map((node) => node.props.children);
     render(<Toaster reverseOrder />);
     three();
 
     expect(tucked('first')).toBe(false);
     expect(tucked('second')).toBe(true);
     expect(tucked('third')).toBe(true);
-    expect(place('first').zIndex).toBe(200);
+    expect(treeOrder()).toEqual(['third', 'second', 'first']);
   });
 
   it('is a list while a screen reader is running, which needs every toast\'s content', async () => {
@@ -339,9 +341,9 @@ describe('<Toaster> leaving and tapping', () => {
       toast.dismiss(front);
     });
 
-    expect(place('third').zIndex!).toBeGreaterThan(place('second').zIndex!);
-    // A leaving middle toast stays behind the front.
-    expect(place('second').zIndex!).toBeGreaterThan(place('first').zIndex!);
+    // Later in the tree draws on top: the leaving front keeps its place there.
+    const order = screen.getAllByText(/first|second|third/, { includeHiddenElements: true }).map((node) => node.props.children);
+    expect(order).toEqual(['first', 'second', 'third']);
   });
 
   it('keeps a leaving toast behind the front one it was tucked behind', () => {
@@ -356,7 +358,8 @@ describe('<Toaster> leaving and tapping', () => {
       toast.dismiss(middle);
     });
 
-    expect(place('middle').zIndex!).toBeLessThan(place('newest').zIndex!);
+    const order = screen.getAllByText(/oldest|middle|newest/, { includeHiddenElements: true }).map((node) => node.props.children);
+    expect(order).toEqual(['oldest', 'middle', 'newest']);
   });
 
   it('does not catch touches on a toast that is leaving', () => {

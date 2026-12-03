@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { I18nManager, PixelRatio, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import { I18nManager, PixelRatio, Platform, Pressable, StyleSheet, Text, View, useColorScheme } from 'react-native';
 import type { StyleProp, TextStyle, ViewStyle } from 'react-native';
 import Animated, { useSharedValue } from 'react-native-reanimated';
 import { GestureDetector } from 'react-native-gesture-handler';
@@ -10,6 +10,7 @@ import { resolvePreset, resolveVariant, variantMotion, variantTheme } from '../c
 import { applyOwnProgress, progressValue } from '../core/progress';
 import { STACK_PEEK } from '../core/stack-math';
 import type { StackAnchor } from '../core/stack-math';
+import type { StackSlot } from './toast-motion';
 import { bolder, useBoldText } from '../utils/a11y';
 import { withAlpha } from '../utils/color';
 import { Avatar, Chevron, CountBadge, CountdownRing, ProgressBar, ProgressPercent, ProgressRing } from './parts';
@@ -17,7 +18,7 @@ import { toast as toastApi } from '../core/toast';
 import { GlassSurface, GLASS_SUPPORTED } from './glass-surface';
 import { ToastIcon, CloseIcon } from './icons';
 import type { ToastIconKind } from './icons';
-import { exitDurationFor, useToastMotion } from './toast-motion';
+import { MotionIcon, exitDurationFor, useToastMotion } from './toast-motion';
 import { triggerSelectionHaptic } from '../utils/haptics';
 
 import { ToastBarContext } from './toast-bar-types';
@@ -35,8 +36,6 @@ const MemoToastIcon = React.memo(ToastIcon);
 /** A HUD is at least this wide, as a system HUD is, whatever its label. */
 const HUD_MIN_WIDTH = 176;
 
-const NO_AHEAD: readonly string[] = [];
-
 export const ToastBar = React.memo(function ToastBar({
   toast,
   theme: themeProp,
@@ -50,15 +49,12 @@ export const ToastBar = React.memo(function ToastBar({
   onPressOut: onPressOutProp,
   panThreshold: panThresholdProp,
   anchor: anchorProp,
-  index: indexProp,
-  aheadIds: aheadIdsProp,
-  expanded: expandedProp,
+  slots: slotsProp,
   heights: heightsProp,
   expand: expandProp,
   gap: gapProp,
   peek: peekProp,
   frame: frameProp,
-  zIndex: zIndexProp,
   onStackPress: onStackPressProp,
   selectionHaptics: selectionHapticsProp,
   preset: presetProp,
@@ -80,13 +76,18 @@ export const ToastBar = React.memo(function ToastBar({
   const variant = resolveVariant(toast.variant, preset);
   const toasterTheme = themeProp ?? slot?.theme ?? defaultTheme;
   const reduceMotion = reduceMotionProp ?? slot?.reduceMotion ?? false;
+  // The look the shape's tokens follow (Material card and HUD take surface
+  // tones for it): the Toaster's, else the system's.
+  const systemScheme = useColorScheme();
+  const colorScheme = colorSchemeProp ?? slot?.colorScheme;
+  const scheme: 'light' | 'dark' = (colorScheme ?? systemScheme) === 'dark' ? 'dark' : 'light';
   const baseTheme = React.useMemo(() => {
-    const tokens = variantTheme(variant);
+    const tokens = variantTheme(variant, preset, scheme);
     // Reduce Motion has already zeroed travel and scale; a shape must not
     // bring them back.
     const motion = reduceMotion ? undefined : variantMotion(variant);
     return tokens || motion ? mergeTheme(toasterTheme, { ...tokens, motion }) : toasterTheme;
-  }, [toasterTheme, variant, reduceMotion]);
+  }, [toasterTheme, variant, preset, scheme, reduceMotion]);
   const icons = iconsProp ?? slot?.icons;
   const blur = blurProp ?? slot?.blur;
   const paused = pausedProp ?? slot?.paused ?? false;
@@ -139,26 +140,23 @@ export const ToastBar = React.memo(function ToastBar({
     glass !== false &&
     !(typeof glass === 'object' && glass.style === 'none') &&
     !reduceTransparency;
-  const colorScheme = colorSchemeProp ?? slot?.colorScheme;
   const atTop = atTopProp ?? slot?.atTop ?? toast.resolvedPosition.startsWith('top');
   const reverseOrder = reverseOrderProp ?? slot?.reverseOrder ?? false;
   const panThreshold = panThresholdProp ?? slot?.panThreshold ?? 72;
   const onPressIn = onPressInProp ?? slot?.onPressIn ?? noop;
   const onPressOut = onPressOutProp ?? slot?.onPressOut ?? noop;
   const anchor: StackAnchor = anchorProp ?? slot?.anchor ?? (atTop ? 'top' : 'bottom');
-  const index = indexProp ?? slot?.index ?? 0;
-  const aheadIds = aheadIdsProp ?? slot?.aheadIds ?? NO_AHEAD;
-  const stackExpanded = expandedProp ?? slot?.expanded ?? true;
   const gap = gapProp ?? slot?.gap ?? 14;
   const peek = peekProp ?? slot?.peek ?? STACK_PEEK;
   const frame = frameProp ?? slot?.frame;
-  const zIndex = zIndexProp ?? slot?.zIndex;
   const onStackPress = onStackPressProp ?? slot?.onStackPress;
   const selectionHaptics = (selectionHapticsProp ?? slot?.selectionHaptics ?? false) && toast.haptics !== false;
   // A bar rendered outside a Toaster has no stack: it keeps its own record and
   // stays fanned out.
   const ownHeights = useSharedValue<Record<string, number>>({});
   const ownExpand = useSharedValue(1);
+  const ownSlots = useSharedValue<Record<string, StackSlot>>({ [toast.id]: { index: 0, ahead: [] } });
+  const slots = slotsProp ?? slot?.slots ?? ownSlots;
   const heights = heightsProp ?? slot?.heights ?? ownHeights;
   const expand = expandProp ?? slot?.expand ?? ownExpand;
   const onDismiss =
@@ -214,7 +212,6 @@ export const ToastBar = React.memo(function ToastBar({
     triggerSelectionHaptic();
   }, []);
 
-  const hidden = index > 0 && !stackExpanded;
   const motionState = useToastMotion({
     id: toastId,
     isVisible,
@@ -222,13 +219,12 @@ export const ToastBar = React.memo(function ToastBar({
     anchor,
     reverseOrder,
     reduceMotion,
-    index,
-    aheadIds,
+    slots,
     heights,
     expand,
     gap,
     peek,
-    hidden,
+    fadeSurface: !onLiquidGlass,
     panThreshold,
     dismissible,
     allowRight,
@@ -300,12 +296,12 @@ export const ToastBar = React.memo(function ToastBar({
 
   // A blank toast with no icon draws no icon slot at all. An empty slot still
   // took the row gap, so plain toasts sat off-centre in their pill.
+  // A preset without status glyphs (Material) draws none for the outcomes; the
+  // spinner stays, since it is the only sign that something is loading.
   const hasGlyph =
-    iconKind === 'success' ||
-    iconKind === 'error' ||
     iconKind === 'loading' ||
-    iconKind === 'info' ||
-    iconKind === 'warning';
+    (theme.statusGlyphs !== false &&
+      (iconKind === 'success' || iconKind === 'error' || iconKind === 'info' || iconKind === 'warning'));
   // A progress bar says "working" already; a spinner beside it would repeat it.
   const hideSpinner = hasProgress && !ring && iconKind === 'loading';
   const iconSize = theme.iconSize;
@@ -335,12 +331,14 @@ export const ToastBar = React.memo(function ToastBar({
       reduceMotion={reduceMotion}
     />
   ) : !showIcon ? null : (
-    <Animated.View
-      style={[styles.icon, toast.iconStyle, slotStyle('icon') as StyleProp<ViewStyle>, motionState.iconStyle]}
-      {...slotClass('icon')}
+    <MotionIcon
+      presence={motionState.presence}
+      iconPop={motionState.iconPop}
+      style={[styles.icon, toast.iconStyle, slotStyle('icon') as StyleProp<ViewStyle>]}
+      extra={slotClass('icon')}
     >
       {glyph}
-    </Animated.View>
+    </MotionIcon>
   );
 
   // Android's default tap dismisses a toast, except one still in progress: a
@@ -724,9 +722,6 @@ export const ToastBar = React.memo(function ToastBar({
         styles.layer,
         anchor === 'bottom' ? styles.layerBottom : styles.layerTop,
         motionState.layerStyle,
-        // Off Liquid Glass, the surface takes the content's fade, handed back
-        // once settled for the same reason as the content's.
-        onLiquidGlass || contentSettled ? null : motionState.contentStyle,
       ]}
     >
       {surface}
@@ -741,8 +736,6 @@ export const ToastBar = React.memo(function ToastBar({
         style={[
           frame ?? styles.wrapper,
           { alignItems: align, transformOrigin: `${originX} ${anchor === 'bottom' ? 'bottom' : 'top'}` },
-          // The front toast draws over the ones tucked behind it.
-          zIndex === undefined ? null : { zIndex },
           motionState.transformStyle,
         ]}
       >
@@ -798,8 +791,6 @@ export const ToastBar = React.memo(function ToastBar({
             {unstyled ? null : layer}
             <Animated.View
               style={[styles.content, contentSettled ? null : motionState.contentStyle, tuckSettled && styles.tucked]}
-              importantForAccessibility={hidden ? 'no-hide-descendants' : undefined}
-              accessibilityElementsHidden={hidden}
             >
               {content}
             </Animated.View>

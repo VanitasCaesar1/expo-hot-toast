@@ -26,7 +26,7 @@ import { DEFAULT_HAPTICS, triggerToastHaptic } from '../utils/haptics';
 import { ToastBar, ToastBarContext } from './toast-bar';
 import type { ToastBarContextValue, ToastIcons } from './toast-bar';
 import { useToastMotion } from './toast-motion';
-import type { HeightsValue } from './toast-motion';
+import type { HeightsValue, SlotsValue, StackSlot } from './toast-motion';
 import { STACK_PEEK, stackDirection } from '../core/stack-math';
 import type { StackAnchor } from '../core/stack-math';
 import { reducedMotion } from '../core/defaults';
@@ -183,8 +183,6 @@ const DYNAMIC_ISLAND_HEIGHT = 37;
 /** How long a fanned-out stack stays open without interaction, in ms. */
 const STACK_COLLAPSE_DELAY = 2500;
 
-const NO_AHEAD: readonly string[] = [];
-
 const isTop = (position: ToastPosition) => position.startsWith('top');
 
 export function Toaster({
@@ -330,9 +328,9 @@ export function Toaster({
   const motionRef = React.useRef(effectiveTheme.motion);
   motionRef.current = effectiveTheme.motion;
 
-  // Per bucket: toasts front first, each with its place, the live toasts ahead
-  // of it and the z it draws at. React owns the order; the UI thread owns the
-  // geometry (see toast-motion.tsx).
+  // Per bucket: toasts front first, and which of them are live. React owns the
+  // order of the tree; the UI thread owns the geometry (see toast-motion.tsx),
+  // reading each toast's slot from one shared record.
   const grouped = React.useMemo(() => {
     const map = new Map<Bucket, Toast[]>();
     for (const candidate of BUCKETS) map.set(candidate, []);
@@ -345,42 +343,21 @@ export function Toaster({
     return map;
   }, [toasts, position]);
 
-  // Arrays of ids keep their identity while their content is the same, so a
-  // toast whose neighbours are unchanged gets the same prop and does not render.
-  const aheadCache = React.useRef(new Map<string, readonly string[]>()).current;
-  // The z a toast had while it was live; a leaving toast keeps it.
-  const zOf = React.useRef(new Map<string, number>()).current;
   const stackLayout = React.useMemo(() => {
-    const layout = new Map<Bucket, { items: StackItem[]; live: number }>();
+    const layout = new Map<Bucket, { ordered: Toast[]; drawOrder: Toast[]; liveIds: string[]; live: number }>();
     for (const candidate of BUCKETS) {
       const list = grouped.get(candidate) ?? [];
       if (list.length === 0) continue;
       // The front of the stack is the newest toast, or the oldest with `reverseOrder`.
       const ordered = reverseOrder ? [...list].reverse() : list;
-      const liveIds: string[] = [];
-      ordered.forEach((t) => {
-        if (isLive(t)) liveIds.push(t.id);
-      });
-      const items = ordered.map((t): StackItem => {
-        const index = liveIds.indexOf(t.id);
-        // A leaving toast keeps the z it had, one above it, so it stays over the
-        // toast that takes its place.
-        if (index < 0) return { toast: t, index: -1, ahead: NO_AHEAD, z: (zOf.get(t.id) ?? 0) + 1 };
-        const key = liveIds.slice(0, index).join('|');
-        let ahead = aheadCache.get(key);
-        if (!ahead) {
-          if (aheadCache.size >= 128) aheadCache.clear();
-          ahead = liveIds.slice(0, index);
-          aheadCache.set(key, ahead);
-        }
-        const z = 200 - index * 2;
-        zOf.set(t.id, z);
-        return { toast: t, index, ahead, z };
-      });
-      layout.set(candidate, { items, live: liveIds.length });
+      const liveIds = ordered.filter(isLive).map((t) => t.id);
+      // Drawn back to front, so the front toast lands on top with no z-index.
+      // A toast's place in the tree never changes while it lives, and a leaving
+      // toast keeps it, so a dismissed front stays over its replacement.
+      layout.set(candidate, { ordered, drawOrder: [...ordered].reverse(), liveIds, live: liveIds.length });
     }
     return layout;
-  }, [grouped, reverseOrder, aheadCache, zOf]);
+  }, [grouped, reverseOrder]);
 
   const mostLive = React.useMemo(() => {
     let most = 0;
@@ -484,23 +461,41 @@ export function Toaster({
     if (expandedRef.current) scheduleCollapse();
   }, [endPause, scheduleCollapse]);
 
-  // Heights are written by each toast on the UI thread; this drops the ones
-  // that have left.
+  // Heights are written by each toast on the UI thread. Slots are written here,
+  // once per commit and only when the order changed, so a toast coming or going
+  // re-renders no other toast; the same write drops the heights of toasts that
+  // have unmounted.
   const heights: HeightsValue = useSharedValue<Record<string, number>>({});
+  const slots: SlotsValue = useSharedValue<Record<string, StackSlot>>({});
   const idsKey = toasts.map((t) => t.id).join('|');
-  React.useEffect(() => {
-    const keep = idsKey === '' ? [] : idsKey.split('|');
-    runOnUI((ids: string[]) => {
-      'worklet';
-      heights.modify((record) => {
-        'worklet';
-        for (const id in record) {
-          if (ids.indexOf(id) < 0) delete record[id];
-        }
-        return record;
+  const orderKey = React.useMemo(() => {
+    const parts: string[] = [];
+    stackLayout.forEach(({ liveIds }, bucket) => parts.push(`${bucket}:${liveIds.join(',')}`));
+    return `${parts.join(';')}#${idsKey}`;
+  }, [stackLayout, idsKey]);
+  React.useLayoutEffect(() => {
+    const record: Record<string, StackSlot> = {};
+    stackLayout.forEach(({ ordered, liveIds }) => {
+      ordered.forEach((t) => {
+        const index = liveIds.indexOf(t.id);
+        record[t.id] = { index, ahead: index < 0 ? [] : liveIds.slice(0, index) };
       });
-    })(keep);
-  }, [idsKey, heights]);
+    });
+    const keep = idsKey === '' ? [] : idsKey.split('|');
+    runOnUI((next: Record<string, StackSlot>, ids: string[]) => {
+      'worklet';
+      slots.value = next;
+      heights.modify((known) => {
+        'worklet';
+        for (const id in known) {
+          if (ids.indexOf(id) < 0) delete known[id];
+        }
+        return known;
+      });
+    })(record, keep);
+    // `orderKey` stands for stackLayout and idsKey together.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [orderKey, slots, heights]);
 
   // Everything handed to a toast is kept stable, so ToastSlot's memo holds and
   // one toast's update re-renders that toast alone. Per-toast themes are cached
@@ -574,23 +569,18 @@ export function Toaster({
           // parent's bounds on Android; the keyboard lifts this one view and
           // the toasts inside keep their props.
           <StackFrame key={candidate} lift={lift} style={StyleSheet.absoluteFill}>
-            {placed.items.map(({ toast: t, index, ahead, z }) => (
+            {(listMode ? placed.ordered : placed.drawOrder).map((t) => (
               <ToastSlot
                 key={t.id}
                 toast={t}
                 atTop={anchoredTop}
                 anchor={anchor}
-                index={index}
-                aheadIds={ahead}
-                // Only a toast behind the front reads it, so the front never
-                // re-renders when the stack opens or folds.
-                expanded={index <= 0 || fanned}
+                slots={slots}
                 heights={heights}
                 expand={expand}
                 gap={resolvedGap}
                 peek={STACK_PEEK}
                 frame={frames.get(candidate)}
-                zIndex={z}
                 onStackPress={listMode ? undefined : stackPressFor(candidate)}
                 selectionHaptics={selectionHaptics}
                 reverseOrder={reverseOrder}
@@ -646,15 +636,6 @@ export function Toaster({
       </GestureHandlerRootView>
     </ContainerComponent>
   );
-}
-
-/** A toast's place in its bucket's stack. */
-interface StackItem {
-  toast: Toast;
-  /** Among the live toasts, front 0; -1 while it leaves. */
-  index: number;
-  ahead: readonly string[];
-  z: number;
 }
 
 /** Live: on screen and not on its way out. */
@@ -746,10 +727,10 @@ function glassKey(glass: boolean | GlassConfig): string {
  * a custom element can read `visible` and run its own animation as well.
  */
 function PlacedToast({ toast: t, bar, children }: { toast: Toast; bar: ToastBarContextValue; children?: React.ReactNode }) {
-  const { theme, anchor = 'top', index = 0, aheadIds = NO_AHEAD, heights, expand, frame, zIndex } = bar;
+  const { theme, anchor = 'top', slots, heights, expand, frame } = bar;
   const own = useSharedValue<Record<string, number>>({});
   const ownExpand = useSharedValue(1);
-  const hidden = index > 0 && bar.expanded === false;
+  const ownSlots = useSharedValue<Record<string, StackSlot>>({ [t.id]: { index: 0, ahead: [] } });
   const { transformStyle, contentStyle, measure } = useToastMotion({
     id: t.id,
     // A toast pushed out by newer ones leaves like a dismissed one.
@@ -758,13 +739,11 @@ function PlacedToast({ toast: t, bar, children }: { toast: Toast; bar: ToastBarC
     anchor,
     reverseOrder: bar.reverseOrder,
     reduceMotion: bar.reduceMotion,
-    index,
-    aheadIds,
+    slots: slots ?? ownSlots,
     heights: heights ?? own,
     expand: expand ?? ownExpand,
     gap: bar.gap ?? 14,
     peek: bar.peek ?? STACK_PEEK,
-    hidden,
     panThreshold: 0,
     dismissible: false,
     allowRight: false,
@@ -779,13 +758,11 @@ function PlacedToast({ toast: t, bar, children }: { toast: Toast; bar: ToastBarC
   return (
     <Animated.View
       pointerEvents="box-none"
-      style={[frame ?? styles.custom, { alignItems: 'center', transformOrigin: origin }, zIndex === undefined ? null : { zIndex }, transformStyle]}
+      style={[frame ?? styles.custom, { alignItems: 'center', transformOrigin: origin }, transformStyle]}
     >
       <Animated.View
         pointerEvents="box-none"
         onLayout={(event) => measure(event.nativeEvent.layout.height)}
-        importantForAccessibility={hidden ? 'no-hide-descendants' : undefined}
-        accessibilityElementsHidden={hidden}
         style={[styles.custom, t.style, contentStyle]}
       >
         {children}

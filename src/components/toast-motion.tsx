@@ -1,6 +1,7 @@
 import * as React from 'react';
 import { Platform } from 'react-native';
-import {
+import type { StyleProp, ViewStyle } from 'react-native';
+import Animated, {
   Easing,
   cancelAnimation,
   runOnJS,
@@ -50,6 +51,21 @@ const REVERTS_ANIMATED_OPACITY = Platform.OS === 'android';
 /** Natural heights of every toast of a Toaster, by id. Written on the UI thread only. */
 export type HeightsValue = SharedValue<Record<string, number>>;
 
+/** Where a live toast stands in its stack. */
+export interface StackSlot {
+  /** Among the live toasts, front 0; -1 while it leaves. */
+  index: number;
+  /** Ids of the live toasts in front of it, front first. */
+  ahead: string[];
+}
+
+/**
+ * The slot of every toast of a Toaster, by id. The Toaster writes it once per
+ * commit, so a toast being added or removed re-renders no other toast: each
+ * reads its own entry on the UI thread.
+ */
+export type SlotsValue = SharedValue<Record<string, StackSlot>>;
+
 type Spring = MotionConfig['stackSpring'];
 
 /** A spring to `target`, or `target` itself when the spring has no duration (reduce motion). */
@@ -79,6 +95,66 @@ function resistUnless(raw: number, allowPositive: boolean, allowNegative: boolea
   return allowed ? raw : raw * 0.35 * (1 / (1 + Math.abs(raw) * 0.02));
 }
 
+// Positions in a placement vector.
+const Y_COLLAPSED = 0;
+const Y_FANNED = 1;
+const SCALE = 2;
+const HEIGHT_COLLAPSED = 3;
+const HEIGHT_FANNED = 4;
+const TUCK = 5;
+const PLACE_NONE = [0, 0, 1, 0, 0, 0];
+
+/** One entry of a placement, `k` of the way from `from` to `to`. */
+function placedAt(from: number[], to: number[], k: number, at: number): number {
+  'worklet';
+  const a = from[at]!;
+  return a + (to[at]! - a) * k;
+}
+
+/** The surface layer's height, collapsed and fanned mixed by `expand`. */
+function surfaceHeight(from: number[], to: number[], k: number, expand: number): number {
+  'worklet';
+  const collapsed = placedAt(from, to, k, HEIGHT_COLLAPSED);
+  return collapsed + (placedAt(from, to, k, HEIGHT_FANNED) - collapsed) * expand;
+}
+
+/** Content opacity: the enter and exit clock, less the fade of a toast tucked behind the front. */
+function contentOpacity(presence: number, tuck: number, expand: number): number {
+  'worklet';
+  return Math.min(Math.max(presence, 0), 1) * (1 - tuck * (1 - Math.min(Math.max(expand, 0), 1)));
+}
+
+/**
+ * The built-in glyph's wrapper. It owns the icon's animated style, so the
+ * bar itself carries three and a bar re-render does not evaluate a fourth: the
+ * icon rides the content's own clock on transform alone.
+ */
+export const MotionIcon = React.memo(function MotionIcon({
+  presence,
+  iconPop,
+  style,
+  extra,
+  children,
+}: {
+  presence: SharedValue<number>;
+  iconPop: SharedValue<number>;
+  style: StyleProp<ViewStyle>;
+  /** Spread onto the view, for a class name. */
+  extra?: object | null;
+  children?: React.ReactNode;
+}) {
+  const iconStyle = useAnimatedStyle(() => ({
+    transform: [
+      { scale: (ICON_REST_SCALE + (1 - ICON_REST_SCALE) * Math.min(Math.max(presence.value, 0), 1)) * iconPop.value },
+    ],
+  }));
+  return (
+    <Animated.View style={[style, iconStyle]} {...extra}>
+      {children}
+    </Animated.View>
+  );
+});
+
 export interface ToastMotionInput {
   id: string;
   /** On screen and not leaving: drives presence. */
@@ -87,17 +163,14 @@ export interface ToastMotionInput {
   anchor: StackAnchor;
   reverseOrder: boolean;
   reduceMotion: boolean;
-  /** Place among the live toasts, front 0; -1 while leaving or displaced. */
-  index: number;
-  /** Ids of the live toasts in front of this one, front first. Stable per content. */
-  aheadIds: readonly string[];
+  slots: SlotsValue;
   heights: HeightsValue;
   /** 0 collapsed, 1 fanned out. */
   expand: SharedValue<number>;
   gap: number;
   peek: number;
-  /** Whether a screen-reader-visible toast may be tucked: true for a toast behind the front of a collapsed stack. */
-  hidden: boolean;
+  /** Whether the surface layer fades with the content: every surface but Liquid Glass. */
+  fadeSurface?: boolean;
   panThreshold: number;
   dismissible: boolean;
   /** Directions a swipe may dismiss. */
@@ -120,13 +193,12 @@ export function useToastMotion({
   anchor,
   reverseOrder,
   reduceMotion,
-  index,
-  aheadIds,
+  slots,
   heights,
   expand,
   gap,
   peek,
-  hidden,
+  fadeSurface = false,
   panThreshold,
   dismissible,
   allowRight,
@@ -151,21 +223,23 @@ export function useToastMotion({
   const presence = useSharedValue(0);
   const press = useSharedValue(1);
   const iconPop = useSharedValue(1);
+  // `isVisible`, for the UI thread: the placement reaction starts the enter,
+  // and the transform picks its enter or exit travel from it.
+  const live = useSharedValue(isVisible);
   // Natural height, for the enter and exit travel.
   const natural = useSharedValue(0);
 
-  // Where the stack puts this toast, collapsed (0) and fanned out (1). Each
-  // value springs on its own to a new target; the animated styles mix the two
-  // by `expand`, so the fan-out spring and a sibling-shift spring never stack.
-  const y0 = useSharedValue(0);
-  const y1 = useSharedValue(0);
-  const s0 = useSharedValue(1);
-  const h0 = useSharedValue(0);
-  const h1 = useSharedValue(0);
-  // 1 while this toast is behind the front: its content fades when collapsed.
-  const tuck = useSharedValue(0);
+  // Where the stack puts this toast: `to` is the target and `from` where it
+  // was when the target last changed, both holding [y collapsed, y fanned,
+  // scale, height collapsed, height fanned, tucked]. One spring (`settle`)
+  // carries a retarget from one to the other, from wherever it had got to; the
+  // animated styles mix collapsed and fanned by `expand`, so the fan-out spring
+  // and a sibling-shift spring never stack.
+  const from = useSharedValue<number[]>(PLACE_NONE);
+  const to = useSharedValue<number[]>(PLACE_NONE);
+  // 0 at `from`, 1 at `to`: the one spring a retarget starts.
+  const settle = useSharedValue(1);
   const placed = useSharedValue(false);
-  const target = useSharedValue<number[]>([]);
 
   const inward = stackDirection(anchor);
   // Travel always points away from the stack's anchor: a top-anchored toast
@@ -176,7 +250,7 @@ export function useToastMotion({
   const spring = motion.stackSpring;
   const springDuration = spring.duration;
   const springRatio = spring.dampingRatio;
-  const queueShift = motion.queueShift;
+  const { enter: enterMs, enterEasing, enterTranslate, exitTranslate, enterScale, exitScale } = motion;
 
   // Once the enter finishes, React is handed the settled state: on Android
   // (Reanimated on Fabric) a later commit can put the style's first value,
@@ -194,6 +268,9 @@ export function useToastMotion({
   const lastHeight = React.useRef(-1);
   const flung = React.useRef(0);
 
+  // The first enter starts on the UI thread, in the placement reaction, once
+  // the toast has both a slot and a height. This one brings back a toast that
+  // was leaving.
   const enter = React.useCallback(() => {
     const m = latest.current.motion;
     presence.value = withTiming(1, { duration: m.enter, easing: m.enterEasing }, (finished) => {
@@ -203,7 +280,7 @@ export function useToastMotion({
 
   // Writes this toast's natural height into the Toaster's record, on the UI
   // thread, with `modify` so two layouts in one tick cannot lose a write. The
-  // toast stays invisible until its first height has landed, then enters.
+  // toast stays invisible until the placement reaction has this height and a slot.
   const measure = React.useCallback(
     (height: number) => {
       if (height === lastHeight.current) return;
@@ -217,12 +294,9 @@ export function useToastMotion({
           return record;
         });
       })(id, height);
-      if (!measured.current) {
-        measured.current = true;
-        if (latest.current.isVisible) enter();
-      }
+      measured.current = true;
     },
-    [id, heights, natural, enter],
+    [id, heights, natural],
   );
 
   // Drives `presence` from the store's `visible` flag, so the exit plays during
@@ -230,6 +304,7 @@ export function useToastMotion({
   // here, in the effect, never during render.
   const wasVisible = React.useRef(isVisible);
   React.useEffect(() => {
+    live.value = isVisible;
     const revived = isVisible && !wasVisible.current;
     wasVisible.current = isVisible;
     if (isVisible) {
@@ -252,59 +327,65 @@ export function useToastMotion({
         easing: motion.exitEasing,
       });
     }
-  }, [isVisible, motion, presence, dragX, dragY, swiped, enter]);
+  }, [isVisible, motion, presence, live, dragX, dragY, swiped, enter]);
 
-  // Placement. Reads the Toaster's heights, so it runs when any toast's height
-  // changes, and again when this toast's index or the toasts ahead of it change.
-  // A leaving toast (index -1) is not retargeted: it plays its exit where it is.
+  // Placement. Reads this toast's slot and the Toaster's heights, so it runs
+  // when either changes and no render is involved. A leaving toast (index -1)
+  // is not retargeted: it plays its exit where it is. The first placement also
+  // starts the enter, so nothing draws before both the slot and the height
+  // have landed.
   useAnimatedReaction(
     () => {
       'worklet';
-      if (index < 0) return null;
+      const slot = slots.value[id];
+      if (slot === undefined || slot.index < 0) return null;
       const record = heights.value;
       const own = record[id];
       if (own === undefined) return null;
-      let ahead = 0;
-      for (let i = 0; i < aheadIds.length; i++) ahead += record[aheadIds[i]!] ?? 0;
-      const front = index === 0 ? own : (record[aheadIds[0]!] ?? own);
-      const collapsed = stackItemFrom(index, front, ahead, own, gap, peek, 0);
-      const fanned = stackItemFrom(index, front, ahead, own, gap, peek, 1);
+      if (!placed.value && !live.value) return null;
+      const index = slot.index;
+      const ahead = slot.ahead;
+      let aheadHeight = 0;
+      for (let i = 0; i < ahead.length; i++) aheadHeight += record[ahead[i]!] ?? 0;
+      const front = index === 0 ? own : (record[ahead[0]!] ?? own);
+      const collapsed = stackItemFrom(index, front, aheadHeight, own, gap, peek, 0);
+      const fanned = stackItemFrom(index, front, aheadHeight, own, gap, peek, 1);
       return [collapsed.y, fanned.y, collapsed.scale, collapsed.height, fanned.height, index > 0 ? 1 : 0];
     },
     (next) => {
       'worklet';
       if (next === null) return;
-      const config = { duration: springDuration, dampingRatio: springRatio };
       if (!placed.value) {
-        y0.value = next[0]!;
-        y1.value = next[1]!;
-        s0.value = next[2]!;
-        h0.value = next[3]!;
-        h1.value = next[4]!;
-        tuck.value = next[5]!;
-        target.value = next;
+        from.value = next;
+        to.value = next;
+        settle.value = 1;
         placed.value = true;
+        presence.value = withTiming(1, { duration: enterMs, easing: enterEasing }, (finished) => {
+          if (finished) runOnJS(setContentSettled)(true);
+        });
         return;
       }
-      const last = target.value;
+      const last = to.value;
       let same = last.length === next.length;
       for (let i = 0; same && i < next.length; i++) same = last[i] === next[i];
       if (same) return;
-      target.value = next;
-      y0.value = springTo(next[0]!, config);
-      y1.value = springTo(next[1]!, config);
-      s0.value = springTo(next[2]!, config);
-      h0.value = springTo(next[3]!, config);
-      h1.value = springTo(next[4]!, config);
-      tuck.value = withTiming(next[5]!, { duration: queueShift });
+      // Start from where the toast is now, so a retarget mid-spring carries on
+      // from the frame the eye last saw.
+      const now = from.value.slice();
+      const t = settle.value;
+      for (let i = 0; i < now.length; i++) now[i] = now[i]! + (last[i]! - now[i]!) * t;
+      from.value = now;
+      to.value = next;
+      settle.value = 0;
+      settle.value = springTo(1, { duration: springDuration, dampingRatio: springRatio });
     },
-    [index, aheadIds, id, gap, peek, springDuration, springRatio, queueShift],
+    [id, gap, peek, springDuration, springRatio, enterMs, enterEasing],
   );
 
   useAnimatedReaction(
     () => {
       'worklet';
-      return REVERTS_ANIMATED_OPACITY && tuck.value >= 1 && expand.value <= 0;
+      return REVERTS_ANIMATED_OPACITY && placedAt(from.value, to.value, settle.value, TUCK) >= 1 && expand.value <= 0;
     },
     (settled, previous) => {
       'worklet';
@@ -322,15 +403,21 @@ export function useToastMotion({
    */
   const transformStyle = useAnimatedStyle(() => {
     const e = expand.value;
-    const y = y0.value + (y1.value - y0.value) * e;
-    const stackScale = s0.value + (1 - s0.value) * e;
-    const surfaceH = h0.value + (h1.value - h0.value) * e;
+    const f = from.value;
+    const g = to.value;
+    const k = settle.value;
+    const y0 = placedAt(f, g, k, Y_COLLAPSED);
+    const y = y0 + (placedAt(f, g, k, Y_FANNED) - y0) * e;
+    const s0 = placedAt(f, g, k, SCALE);
+    const stackScale = s0 + (1 - s0) * e;
+    const surfaceH = surfaceHeight(f, g, k, e);
     const p = presence.value;
     // A swiped toast is carried off by the drag: presence only fades it.
     const away = swiped.value === 1;
     // Enter and exit travel differently on purpose (see MotionConfig).
-    const travel = away ? 0 : isVisible ? motion.enterTranslate : motion.exitTranslate;
-    const from = away ? 1 : isVisible ? motion.enterScale : motion.exitScale;
+    const entering = live.value;
+    const travel = away ? 0 : entering ? enterTranslate : exitTranslate;
+    const scaleFrom = away ? 1 : entering ? enterScale : exitScale;
     const place = inward * (y + scaleFarEdgeShift(surfaceH, stackScale));
     const centre = centred ? -natural.value / 2 : 0;
 
@@ -339,26 +426,29 @@ export function useToastMotion({
         { translateX: dragX.value },
         { translateY: place + centre + direction * natural.value * travel * (1 - p) + dragY.value },
         // Scaled about the anchored edge; see `scaleFarEdgeShift`.
-        { scale: (from + (1 - from) * p) * stackScale * press.value },
+        { scale: (scaleFrom + (1 - scaleFrom) * p) * stackScale * press.value },
       ],
     };
   });
 
   // The surface layer's height: the front toast's while tucked, its own when
-  // fanned out, on the same spring as the offset.
-  const layerStyle = useAnimatedStyle(() => ({
-    height: h0.value + (h1.value - h0.value) * expand.value,
-  }));
+  // fanned out, on the same spring as the offset. Off Liquid Glass the surface
+  // fades with the content (`fadeSurface`); Liquid Glass must never fade.
+  // Once settled the fade is dropped, handing opacity back to React like the content's.
+  const surfaceFades = fadeSurface && !contentSettled;
+  const layerStyle = useAnimatedStyle(() => {
+    const height = surfaceHeight(from.value, to.value, settle.value, expand.value);
+    if (!surfaceFades) return { height };
+    return {
+      height,
+      opacity: contentOpacity(presence.value, placedAt(from.value, to.value, settle.value, TUCK), expand.value),
+    };
+  });
 
   // Clamped because the enter curve overshoots: content may not exceed full
   // opacity. Tucked content fades with the stack, never the glass.
   const contentStyle = useAnimatedStyle(() => ({
-    opacity: Math.min(Math.max(presence.value, 0), 1) * (1 - tuck.value * (1 - Math.min(Math.max(expand.value, 0), 1))),
-  }));
-
-  // The icon rides the content's own clock, on transform alone.
-  const iconStyle = useAnimatedStyle(() => ({
-    transform: [{ scale: (ICON_REST_SCALE + (1 - ICON_REST_SCALE) * Math.min(Math.max(presence.value, 0), 1)) * iconPop.value }],
+    opacity: contentOpacity(presence.value, placedAt(from.value, to.value, settle.value, TUCK), expand.value),
   }));
 
   // A type change in place (loading to success) pops the glyph.
@@ -555,9 +645,10 @@ export function useToastMotion({
     transformStyle,
     layerStyle,
     contentStyle,
-    iconStyle,
+    presence,
+    iconPop,
     contentSettled,
-    tuckSettled: hidden && tuckSettled,
+    tuckSettled,
     measure,
     popIcon,
     pressIn,

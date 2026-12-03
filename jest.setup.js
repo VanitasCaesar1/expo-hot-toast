@@ -114,6 +114,7 @@ jest.mock('react-native-reanimated', () => {
   // if every animation had just finished.
   const pending = [];
   const reactions = new Set();
+  let settling = false;
   const animate = (toValue, _config, callback) => {
     if (typeof callback === 'function') pending.push(callback);
     return toValue;
@@ -173,8 +174,9 @@ jest.mock('react-native-reanimated', () => {
     useDerivedValue: (factory) => ({ value: factory() }),
     useAnimatedRef: () => ({ current: null }),
     useAnimatedRefHandler: () => undefined,
-    // After every render, as if the reaction's dependencies had changed. A
-    // shared value changing does not re-run it on its own; `__react()` does.
+    // After every render, as if the reaction's dependencies had changed, and
+    // after any `runOnUI` work. A shared value changing elsewhere does not
+    // re-run it on its own; `__react()` does.
     useAnimatedReaction: (prepare, react) => {
       const previous = require('react').useRef(null);
       const latest = require('react').useRef(null);
@@ -197,7 +199,18 @@ jest.mock('react-native-reanimated', () => {
     withSequence: (...values) => values[values.length - 1],
     withRepeat: (value) => value,
     runOnJS: (fn) => (...args) => fn(...args),
-    runOnUI: (fn) => (...args) => fn(...args),
+    // The UI thread settles reactions after work it was handed, as the real
+    // one reacts to the shared values that work wrote.
+    runOnUI: (fn) => (...args) => {
+      fn(...args);
+      if (settling) return;
+      settling = true;
+      try {
+        [...reactions].forEach((run) => run());
+      } finally {
+        settling = false;
+      }
+    },
     ReduceMotion: { System: 0, Always: 1, Never: 2 },
     __setLiveStyles: (on) => {
       liveStyles = on;

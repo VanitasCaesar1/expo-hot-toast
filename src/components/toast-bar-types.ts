@@ -4,7 +4,7 @@ import type { SharedValue } from 'react-native-reanimated';
 import type { DismissReason, Toast, ToastBlur, ToastTheme, ToastType } from '../core/types';
 import type { ToasterPreset } from '../core/presets';
 import type { StackAnchor } from '../core/stack-math';
-import type { HeightsValue } from './toast-motion';
+import type { HeightsValue, SlotsValue } from './toast-motion';
 
 /**
  * What the Toaster resolves for one toast, beyond the toast itself.
@@ -27,12 +27,8 @@ export interface ToastBarContextValue {
   onPressOut: () => void;
   /** Which edge the toast's stack hangs from. Default: from `atTop`. */
   anchor?: StackAnchor;
-  /** Place among the live toasts of its stack, 0 at the front; -1 while it leaves. Default 0. */
-  index?: number;
-  /** Ids of the live toasts in front of this one, front first. */
-  aheadIds?: readonly string[];
-  /** False for a toast tucked behind the front of a collapsed stack. Default true. */
-  expanded?: boolean;
+  /** Where each of the Toaster's toasts stands in its stack, by id; written by the Toaster. */
+  slots?: SlotsValue;
   /** Natural heights of the Toaster's toasts, by id; written by each bar. */
   heights?: HeightsValue;
   /** 0 for a collapsed stack, 1 for a fanned-out one. */
@@ -42,7 +38,6 @@ export interface ToastBarContextValue {
   peek?: number;
   /** Absolute placement at the anchor inset. Absent: the bar lays out in place. */
   frame?: StyleProp<ViewStyle>;
-  zIndex?: number;
   /**
    * A tap on the toast. Returns true when it fanned a collapsed stack out, in
    * which case the tap does nothing else.
@@ -115,15 +110,12 @@ export interface ToastBarProps {
   panThreshold?: number;
   /** Set by the Toaster: see `ToastBarContextValue`. */
   anchor?: StackAnchor;
-  index?: number;
-  aheadIds?: readonly string[];
-  expanded?: boolean;
+  slots?: SlotsValue;
   heights?: HeightsValue;
   expand?: SharedValue<number>;
   gap?: number;
   peek?: number;
   frame?: StyleProp<ViewStyle>;
-  zIndex?: number;
   onStackPress?: () => boolean;
   selectionHaptics?: boolean;
   /** Default: the Toaster's, else the platform's (`material` on Android, `glass` elsewhere). */
