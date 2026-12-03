@@ -162,8 +162,7 @@ const bucketOf = (t: Toast, position: ToastPosition): Bucket => toastSlot(t, pos
 /**
  * The island's top: just inside the Dynamic Island on iPhones that have one
  * (about 11pt from the top; their top inset is over 50), and just below the
- * notch or status bar everywhere else. It once sat 34 above the inset, which
- * on Android put it over the status bar.
+ * notch or status bar everywhere else.
  */
 function islandTop(insetTop: number): number {
   return hasDynamicIsland(insetTop) ? 11 : insetTop + 8;
@@ -187,8 +186,6 @@ const STACK_COLLAPSE_DELAY = 2500;
 const NO_AHEAD: readonly string[] = [];
 
 const isTop = (position: ToastPosition) => position.startsWith('top');
-const isCenter = (position: ToastPosition) => position.includes('center');
-const isRight = (position: ToastPosition) => position.includes('right');
 
 export function Toaster({
   position: positionProp,
@@ -277,11 +274,9 @@ export function Toaster({
    * toast sits on screen.
    *
    * Keyed on the toast's content as well as its id. Updating a toast in place
-   * by id re-creates it under the same id — that is exactly how `toast.promise`
-   * turns its loading toast into the outcome. An id-only key treated the outcome
-   * as already seen, so the success or error of every promise toast was never
-   * announced and never produced its haptic. A re-render keeps all three
-   * fields identical, so it still fires nothing.
+   * by id re-creates it under the same id — that is how `toast.promise` turns
+   * its loading toast into the outcome, which has to be announced and felt too.
+   * A re-render keeps all three fields identical, so it fires nothing.
    */
   const seen = React.useRef(
     new Map<string, Pick<Toast, 'createdAt' | 'type' | 'message'>>(),
@@ -348,7 +343,7 @@ export function Toaster({
     });
 
     return map;
-  }, [toasts, position, preset]);
+  }, [toasts, position]);
 
   // Arrays of ids keep their identity while their content is the same, so a
   // toast whose neighbours are unchanged gets the same prop and does not render.
@@ -368,7 +363,9 @@ export function Toaster({
       });
       const items = ordered.map((t): StackItem => {
         const index = liveIds.indexOf(t.id);
-        if (index < 0) return { toast: t, index: -1, ahead: NO_AHEAD, z: zOf.get(t.id) ?? 0 };
+        // A leaving toast keeps the z it had, one above it, so it stays over the
+        // toast that takes its place.
+        if (index < 0) return { toast: t, index: -1, ahead: NO_AHEAD, z: (zOf.get(t.id) ?? 0) + 1 };
         const key = liveIds.slice(0, index).join('|');
         let ahead = aheadCache.get(key);
         if (!ahead) {
@@ -376,7 +373,7 @@ export function Toaster({
           ahead = liveIds.slice(0, index);
           aheadCache.set(key, ahead);
         }
-        const z = 100 - index;
+        const z = 200 - index * 2;
         zOf.set(t.id, z);
         return { toast: t, index, ahead, z };
       });
@@ -681,9 +678,7 @@ const ToastSlot = React.memo(function ToastSlot({ toast, glass: toasterGlass, ch
   );
   const context = React.useMemo(() => bar, Object.values(bar));
   // `toast.custom` renders the caller's element as-is, with no bar, icon or
-  // material — the react-hot-toast contract. It previously went through the
-  // default bar like any other type, so a custom element was drawn inside a
-  // glass pill next to a stray glyph.
+  // material — the react-hot-toast contract.
   if (toast.type === 'custom') {
     return (
       <PlacedToast toast={toast} bar={bar}>
@@ -693,8 +688,7 @@ const ToastSlot = React.memo(function ToastSlot({ toast, glass: toasterGlass, ch
   }
 
   // The Toaster-level `glass` setting is folded into the toast here (`resolved`
-  // above). The bar reads `toast.glass`, so without this `<Toaster glass={false} />`
-  // changed nothing at all: every toast still rendered on glass.
+  // above), because the bar reads `toast.glass`.
   //
   // `bar` is the one source of truth for what the Toaster resolves per toast.
   // The built-in bar takes it as props; a `<ToastBar>` rendered from the render
@@ -849,16 +843,13 @@ function extractLabel(node: Toast['message']): string | undefined {
  * leaves the safe-area inset in place.
  *
  * On iOS its height is measured from the screen's bottom edge, home indicator
- * included, so the stack sits `offset` above it. Taking the safe-area inset off
- * as well, as this once did, left a bottom toast 18pt under the keyboard. A
- * keyboard shorter than the inset (a floating or hardware one) leaves the inset
- * in place.
+ * included, so the stack sits `offset` above it, with the safe-area inset not
+ * taken off again. A keyboard shorter than the inset (a floating or hardware
+ * one) leaves the inset in place.
  *
  * On Android the height React Native reports is the IME inset less the system
  * bars' (`ReactRootView.checkForKeyboardEvents`), so the navigation bar is not
- * in it: the keyboard's top edge is that height plus the bar's inset. This once
- * took the inset off here and again in the lift, which left a bottom snackbar
- * twice the navigation bar's height under the keyboard.
+ * in it: the keyboard's top edge is that height plus the bar's inset.
  */
 function keyboardReach(height: number, insetBottom: number): number {
   if (Platform.OS === 'ios') return height > insetBottom ? height : 0;
@@ -882,11 +873,10 @@ type KeyboardState = {
 /**
  * Keyboard height, for lifting bottom-anchored stacks clear of it.
  *
- * The lift was once a change of `bottom`, which jumped the stack to its new
- * place while the keyboard was still sliding. It is now a transform, animated
- * on iOS over the keyboard's own duration from the will-events, so it moves
- * with the keyboard; Android only says once the keyboard has moved, so it
- * follows quickly after. The lift itself is animated, not the height, so the
+ * The lift is a transform, animated on iOS over the keyboard's own duration
+ * from the will-events, so it moves with the keyboard; Android only says once
+ * the keyboard has moved, so it follows quickly after. The lift itself is
+ * animated, not the height, so the
  * stack never passes through the jump where the inset gives way to the
  * keyboard. Reduce Motion lands it at once.
  */

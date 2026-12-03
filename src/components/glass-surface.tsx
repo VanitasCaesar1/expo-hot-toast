@@ -20,17 +20,12 @@ import type { ToastTheme } from '../core/types';
  * as glass and then flips to opaque when the queue reflows would be a visible
  * artifact.
  */
-const NATIVE_GLASS =
+export const GLASS_SUPPORTED =
   Platform.OS === 'ios' && isLiquidGlassAvailable() && isGlassEffectAPIAvailable();
 
-/**
- * Why this second guard exists: early iOS 26 betas threw inside the
- * `UIGlassEffect` initializer (expo/expo#40911). `isGlassEffectAPIAvailable`
- * was added to give apps an escape hatch for those builds. On iOS 26 with a
- * beta that predates the fix, mounting a GlassView crashes the app rather than
- * degrading, so we treat "API not available" as "no glass".
- */
-export const GLASS_SUPPORTED = NATIVE_GLASS;
+// The second guard is for early iOS 26 betas, which threw inside the
+// `UIGlassEffect` initializer (expo/expo#40911): mounting a GlassView there
+// crashes rather than degrades, so "API not available" means "no glass".
 
 /**
  * Browsers that can blur what is behind an element. Liquid Glass is UIKit's and
@@ -38,14 +33,13 @@ export const GLASS_SUPPORTED = NATIVE_GLASS;
  * instead: a CSS backdrop blur under a translucent fill, with a lit rim. The
  * recipe follows Glassy UI's frost (glassyui.com, MIT).
  */
-const WEB_FROST =
+export const FROST_SUPPORTED =
   Platform.OS === 'web' &&
   typeof CSS !== 'undefined' &&
   typeof CSS.supports === 'function' &&
   (CSS.supports('backdrop-filter', 'blur(1px)') ||
     CSS.supports('-webkit-backdrop-filter', 'blur(1px)'));
 
-export const FROST_SUPPORTED = WEB_FROST;
 
 export type GlassSurfaceMode = 'glass' | 'frost' | 'blur' | 'opaque';
 
@@ -308,5 +302,3 @@ const styles = StyleSheet.create({
     // the shadow tokens, the fallback's whole depth cue, never rendered.
   },
 });
-
-export { NATIVE_GLASS, WEB_FROST };

@@ -282,30 +282,38 @@ export function Chevron({ open, color, size = 16 }: { open: boolean; color: stri
  * Gmail's Undo does. It stops while the queue is paused and resumes after.
  */
 export function CountdownRing({
-  remaining,
+  endsAt,
   total,
   paused,
   size,
   color,
   children,
 }: {
-  remaining: number;
+  /** When the timer runs out, as a `Date.now()` time. */
+  endsAt: number;
   total: number;
   paused: boolean;
   size: number;
   color: string;
   children?: React.ReactNode;
 }) {
-  const left = useSharedValue(total > 0 ? remaining / total : 0);
+  const left = useSharedValue(total > 0 ? Math.max(endsAt - Date.now(), 0) / total : 0);
+  // The ring drains from where it is to empty at `endsAt`. A render that leaves
+  // the deadline where it was does not restart it.
+  const armedFor = React.useRef<number | undefined>(undefined);
   React.useEffect(() => {
     if (!(total > 0) || !Number.isFinite(total)) return;
     if (paused) {
       cancelAnimation(left);
+      armedFor.current = undefined;
       return;
     }
+    if (armedFor.current !== undefined && Math.abs(armedFor.current - endsAt) < 100) return;
+    armedFor.current = endsAt;
+    const remaining = Math.max(endsAt - Date.now(), 0);
     left.value = remaining / total;
-    left.value = withTiming(0, { duration: Math.max(remaining, 0), easing: Easing.linear });
-  }, [paused, remaining, total, left]);
+    left.value = withTiming(0, { duration: remaining, easing: Easing.linear });
+  }, [paused, endsAt, total, left]);
 
   const r = (size - 2) / 2;
   const circumference = 2 * Math.PI * r;

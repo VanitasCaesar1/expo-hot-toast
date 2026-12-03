@@ -2,13 +2,11 @@ import * as React from 'react';
 import { I18nManager, PixelRatio, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import type { StyleProp, TextStyle, ViewStyle } from 'react-native';
 import Animated, { useSharedValue } from 'react-native-reanimated';
-import type { SharedValue } from 'react-native-reanimated';
 import { GestureDetector } from 'react-native-gesture-handler';
-import type { DismissReason, SwipeDirection, Toast, ToastBlur, ToastSlot, ToastTheme, ToastType } from '../core/types';
+import type { DismissReason, SwipeDirection, Toast, ToastSlot } from '../core/types';
 import { resolveValue } from '../core/store';
 import { defaultTheme, mergeTheme } from '../core/defaults';
 import { resolvePreset, resolveVariant, variantMotion, variantTheme } from '../core/presets';
-import type { ToasterPreset } from '../core/presets';
 import { applyOwnProgress, progressValue } from '../core/progress';
 import { STACK_PEEK } from '../core/stack-math';
 import type { StackAnchor } from '../core/stack-math';
@@ -21,155 +19,18 @@ import { ToastIcon, CloseIcon } from './icons';
 import type { ToastIconKind } from './icons';
 import { exitDurationFor, useToastMotion } from './toast-motion';
 import { triggerSelectionHaptic } from '../utils/haptics';
-import type { HeightsValue } from './toast-motion';
 
-export { exitDurationFor };
+import { ToastBarContext } from './toast-bar-types';
+import type { ToastBarProps } from './toast-bar-types';
+import { styles } from './toast-bar-styles';
 
-/**
- * What the Toaster resolves for one toast, beyond the toast itself.
- *
- * One shape for both paths: the Toaster spreads it into the built-in bar and
- * provides it through `ToastBarContext` to a bar rendered by the `<Toaster>`
- * render prop, so the two cannot drift apart.
- */
-export interface ToastBarContextValue {
-  /** The Toaster theme with the toast's own `theme` already merged in. */
-  theme: ToastTheme;
-  reduceTransparency: boolean;
-  reduceMotion: boolean;
-  colorScheme?: 'light' | 'dark';
-  atTop: boolean;
-  reverseOrder: boolean;
-  panThreshold: number;
-  onDismiss: (id: string, reason: DismissReason) => void;
-  onPressIn: () => void;
-  onPressOut: () => void;
-  /** Which edge the toast's stack hangs from. Default: from `atTop`. */
-  anchor?: StackAnchor;
-  /** Place among the live toasts of its stack, 0 at the front; -1 while it leaves. Default 0. */
-  index?: number;
-  /** Ids of the live toasts in front of this one, front first. */
-  aheadIds?: readonly string[];
-  /** False for a toast tucked behind the front of a collapsed stack. Default true. */
-  expanded?: boolean;
-  /** Natural heights of the Toaster's toasts, by id; written by each bar. */
-  heights?: HeightsValue;
-  /** 0 for a collapsed stack, 1 for a fanned-out one. */
-  expand?: SharedValue<number>;
-  /** Gap between fanned-out toasts, and how far tucked ones peek, in px. */
-  gap?: number;
-  peek?: number;
-  /** Absolute placement at the anchor inset. Absent: the bar lays out in place. */
-  frame?: StyleProp<ViewStyle>;
-  zIndex?: number;
-  /**
-   * A tap on the toast. Returns true when it fanned a collapsed stack out, in
-   * which case the tap does nothing else.
-   */
-  onStackPress?: () => boolean;
-  /** Whether dragging past the dismiss threshold ticks a haptic. */
-  selectionHaptics?: boolean;
-  /** The Toaster's preset, which picks the shape of `variant: 'auto'` toasts. */
-  preset?: Exclude<ToasterPreset, 'auto'>;
-  /** The Toaster's icon set, used for any type whose toast names no icon. */
-  icons?: ToastIcons;
-  /** True while the Toaster's timers are paused, for the Undo countdown. */
-  paused?: boolean;
-  /** Whether screen readers hear the toast; the Toaster's `announce`. */
-  announce?: boolean;
-  /**
-   * When the toast's timer runs out, and the whole time it was given, as the
-   * Toaster's timers measure them, for the Undo countdown.
-   */
-  countdownEndsAt?: number;
-  countdownTotal?: number;
-  /** Extra top or bottom padding for a banner against the screen edge: the safe-area inset. */
-  edgeInset?: number;
-  /** The Toaster's blur view, for platforms without glass or frost. */
-  blur?: ToastBlur;
-}
-
-/** Icons for each type, and the close button, replacing the built-in glyphs. */
-export type ToastIcons = Partial<Record<Exclude<ToastType, 'custom'> | 'close', React.ReactNode>>;
-
-/**
- * Provided per toast by the Toaster. Lets `<ToastBar toast={t} />` inside the
- * Toaster's render prop work with no other props, as in react-hot-toast.
- */
-export const ToastBarContext = React.createContext<ToastBarContextValue | null>(null);
-
-/**
- * Every prop except `toast` is optional. An explicit prop wins over the
- * Toaster's value from context, which wins over the standalone default.
- */
-export interface ToastBarProps {
-  toast: Toast;
-  /** Default: the Toaster's theme for this toast, else `defaultTheme`. */
-  theme?: ToastTheme;
-  /** True when the user has Reduce Transparency on. Forces the opaque surface. */
-  reduceTransparency?: boolean;
-  /** Forces the glass appearance to match tokens forced by the Toaster. */
-  colorScheme?: 'light' | 'dark';
-  /**
-   * True when the user has Reduce Motion on. The built-in icon then renders in
-   * its final state: no pop, no draw-in.
-   */
-  reduceMotion?: boolean;
-  /**
-   * True when the stack is anchored to the top; flips the travel direction.
-   * Default: from `toast.resolvedPosition`.
-   */
-  atTop?: boolean;
-  /** Default false. */
-  reverseOrder?: boolean;
-  /**
-   * Fired with the reason whenever the toast is dismissed. Default: dismisses
-   * this toast in its Toaster.
-   */
-  onDismiss?: (id: string, reason: DismissReason) => void;
-  /** Press handlers pause and resume the Toaster's timers. Default: no-ops. */
-  onPressIn?: () => void;
-  onPressOut?: () => void;
-  /** Drag-to-dismiss threshold in px. 0 disables the gesture. Default 72. */
-  panThreshold?: number;
-  /** Set by the Toaster: see `ToastBarContextValue`. */
-  anchor?: StackAnchor;
-  index?: number;
-  aheadIds?: readonly string[];
-  expanded?: boolean;
-  heights?: HeightsValue;
-  expand?: SharedValue<number>;
-  gap?: number;
-  peek?: number;
-  frame?: StyleProp<ViewStyle>;
-  zIndex?: number;
-  onStackPress?: () => boolean;
-  selectionHaptics?: boolean;
-  /** Default: the Toaster's, else the platform's (`material` on Android, `glass` elsewhere). */
-  preset?: Exclude<ToasterPreset, 'auto'>;
-  /** Default: the Toaster's icon set. */
-  icons?: ToastIcons;
-  /** Default: the Toaster's blur view. */
-  blur?: ToastBlur;
-  /** True while the Toaster's timers are paused. Default: the Toaster's. */
-  paused?: boolean;
-  /** Whether screen readers hear the toast. Default: the Toaster's, else true. */
-  announce?: boolean;
-  /** When the toast times out, for the Undo countdown. Default: the Toaster's. */
-  countdownEndsAt?: number;
-  /** The whole time the toast was given, for the Undo countdown. Default: the Toaster's. */
-  countdownTotal?: number;
-  /** Extra padding against the screen edge, for a banner. Default: the Toaster's. */
-  edgeInset?: number;
-  children?: (props: {
-    icon: React.ReactNode;
-    message: React.ReactNode;
-    /** The `description` option, or undefined. */
-    description?: React.ReactNode;
-  }) => React.ReactNode;
-}
+export { exitDurationFor, ToastBarContext };
+export type { ToastBarContextValue, ToastBarProps, ToastIcons } from './toast-bar-types';
 
 const noop = () => {};
+
+/** The built-in glyph, skipped when only the stack around it changed. */
+const MemoToastIcon = React.memo(ToastIcon);
 
 /** A HUD is at least this wide, as a system HUD is, whatever its label. */
 const HUD_MIN_WIDTH = 176;
@@ -452,7 +313,7 @@ export const ToastBar = React.memo(function ToastBar({
     resolvedIcon ??
     setIcon ??
     (hideSpinner ? null : (
-      <ToastIcon
+      <MemoToastIcon
         kind={iconKind}
         size={iconSize}
         theme={theme}
@@ -694,14 +555,8 @@ export const ToastBar = React.memo(function ToastBar({
       <View style={styles.actionInner}>
         {kind === 'action' && spec.countdown && Number.isFinite(toast.duration) ? (
           <CountdownRing
-            // From the Toaster's own timers: measured from when the toast was
-            // created, a toast that waited in the queue started half drained.
-            remaining={Math.max(
-              countdownEndsAt !== undefined
-                ? countdownEndsAt - Date.now()
-                : (toast.duration ?? 0) + toast.pauseDuration - (Date.now() - toast.createdAt),
-              0,
-            )}
+            // From the Toaster's own timers, which count from when the toast was shown.
+            endsAt={countdownEndsAt ?? toast.createdAt + (toast.duration ?? 0) + toast.pauseDuration}
             total={countdownTotal ?? toast.duration ?? 0}
             paused={paused}
             size={16}
@@ -842,8 +697,7 @@ export const ToastBar = React.memo(function ToastBar({
       // reads `borderRadius` off the GlassView itself to configure
       // UIKit's corner shape; clipping a square glass view with a
       // rounded `overflow: hidden` parent instead cuts off the rim
-      // highlight at every corner and stops neighbouring toasts in a
-      // GlassContainer from merging.
+      // highlight at every corner.
       radius={surfaceRadius}
       // Must be threaded down from the Toaster. Without it the
       // Reduce Transparency rung is unreachable through the public
@@ -882,6 +736,8 @@ export const ToastBar = React.memo(function ToastBar({
   return (
     <GestureDetector gesture={motionState.pan}>
       <Animated.View
+        // A toast on its way out catches no touches.
+        pointerEvents={isVisible ? undefined : 'none'}
         style={[
           frame ?? styles.wrapper,
           { alignItems: align, transformOrigin: `${originX} ${anchor === 'bottom' ? 'bottom' : 'top'}` },
@@ -963,169 +819,3 @@ function extractText(node: React.ReactNode): string | undefined {
   }
   return undefined;
 }
-
-const styles = StyleSheet.create({
-  wrapper: {
-    width: '100%',
-    alignItems: 'center',
-  },
-  pressable: {
-    width: '100%',
-    alignItems: 'center',
-  },
-  surfaceWrap: {
-    // Hugs its content, up to `maxWidth`, like react-hot-toast's pill. At full
-    // width a two-word toast was a 340pt bar with the text pushed to one end.
-    flexShrink: 1,
-    // No `overflow: hidden`. Both rungs of GlassSurface round themselves, and
-    // clipping here would cut the glass rim and any GlassContainer merge.
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  // The surface hangs from the anchored edge; its height is animated.
-  layer: {
-    position: 'absolute',
-    left: 0,
-    right: 0,
-  },
-  layerTop: {
-    top: 0,
-  },
-  layerBottom: {
-    bottom: 0,
-  },
-  content: {
-    flexShrink: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  fill: {
-    width: '100%',
-  },
-  row: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    // Lets a long message wrap at the surface's maxWidth instead of pushing
-    // the close and action buttons out of the toast.
-    flexShrink: 1,
-  },
-  // Exists so `iconStyle` has something to attach to. Without this wrapper the
-  // resolved style had nowhere to land and was silently discarded.
-  icon: {
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  // Behind the front toast of a collapsed stack: the surface's edge shows, its
-  // content does not.
-  tucked: {
-    opacity: 0,
-  },
-  // Message and description, stacked. Shrinks like the message does.
-  texts: {
-    flexShrink: 1,
-    gap: 2,
-  },
-  message: {
-    // Shrinks (wraps) rather than grows. A `flexGrow` here makes Yoga fill the
-    // whole available width in an at-most layout, which defeated the hugging
-    // surface and turned every toast into a full-width bar.
-    flexShrink: 1,
-  },
-  close: {
-    width: 30,
-    height: 30,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderRadius: 15,
-    // Never allow the row to squeeze the target away.
-    flexShrink: 0,
-    marginLeft: 2,
-  },
-  closePressed: {
-    opacity: 0.5,
-  },
-  action: {
-    flexShrink: 0,
-    justifyContent: 'center',
-    minHeight: 32,
-    paddingVertical: 4,
-    // A pill rather than a rectangle: an Undo button in the corner of a
-    // translucent bar should read as part of the material, not as chrome on it.
-    borderRadius: 999,
-    borderCurve: 'continuous',
-    marginLeft: 2,
-  },
-  actionPressed: {
-    opacity: 0.55,
-  },
-  actionLabel: {
-    fontWeight: '600',
-  },
-  actionInner: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
-  // The message with its count, time or percentage on one line.
-  titleLine: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    flexShrink: 1,
-    gap: 6,
-  },
-  timestamp: {
-    fontSize: 13,
-    flexShrink: 0,
-  },
-  centered: {
-    textAlign: 'center',
-  },
-  centeredRow: {
-    justifyContent: 'center',
-  },
-  centeredColumn: {
-    alignItems: 'center',
-  },
-  // The HUD's column: icon, text, buttons, centred.
-  actionTonal: {
-    paddingVertical: 6,
-  },
-  trailing: {
-    marginLeft: 'auto',
-  },
-  grow: {
-    flexGrow: 1,
-  },
-  withBar: {
-    minWidth: 180,
-  },
-  inlineBar: {
-    marginTop: 8,
-  },
-  hudText: {
-    alignSelf: 'stretch',
-  },
-  stretch: {
-    alignSelf: 'stretch',
-  },
-  hud: {
-    alignItems: 'center',
-    gap: 10,
-    flexShrink: 1,
-  },
-  hudButtons: {
-    flexDirection: 'row',
-    gap: 8,
-    marginTop: 4,
-  },
-  column: {
-    flexShrink: 1,
-  },
-  // The expandable toast's details, under a hairline.
-  expanded: {
-    marginTop: 10,
-    paddingTop: 10,
-    borderTopWidth: StyleSheet.hairlineWidth,
-  },
-});

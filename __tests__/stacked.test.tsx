@@ -104,7 +104,7 @@ describe('<Toaster> stacks by default', () => {
     render(<Toaster />);
     three();
 
-    expect([place('third').zIndex, place('second').zIndex, place('first').zIndex]).toEqual([100, 99, 98]);
+    expect([place('third').zIndex, place('second').zIndex, place('first').zIndex]).toEqual([200, 198, 196]);
   });
 
   it('puts the oldest toast in front with reverseOrder', () => {
@@ -114,7 +114,7 @@ describe('<Toaster> stacks by default', () => {
     expect(tucked('first')).toBe(false);
     expect(tucked('second')).toBe(true);
     expect(tucked('third')).toBe(true);
-    expect(place('first').zIndex).toBe(100);
+    expect(place('first').zIndex).toBe(200);
   });
 
   it('is a list while a screen reader is running, which needs every toast\'s content', async () => {
@@ -323,6 +323,92 @@ describe('<Toaster> placement', () => {
 
     measureAll(56);
     expect(enters()).toHaveLength(1);
+  });
+});
+
+describe('<Toaster> leaving and tapping', () => {
+  it('draws a leaving front toast above the toast that takes its place', () => {
+    render(<Toaster />);
+    let front = '';
+    act(() => {
+      toast('first');
+      toast('second');
+      front = toast('third');
+    });
+    act(() => {
+      toast.dismiss(front);
+    });
+
+    expect(place('third').zIndex!).toBeGreaterThan(place('second').zIndex!);
+    // A leaving middle toast stays behind the front.
+    expect(place('second').zIndex!).toBeGreaterThan(place('first').zIndex!);
+  });
+
+  it('keeps a leaving toast behind the front one it was tucked behind', () => {
+    render(<Toaster />);
+    let middle = '';
+    act(() => {
+      toast('oldest');
+      middle = toast('middle');
+      toast('newest');
+    });
+    act(() => {
+      toast.dismiss(middle);
+    });
+
+    expect(place('middle').zIndex!).toBeLessThan(place('newest').zIndex!);
+  });
+
+  it('does not catch touches on a toast that is leaving', () => {
+    render(<Toaster toastOptions={{ duration: 60000 }} />);
+    let id = '';
+    act(() => {
+      id = toast('ghost');
+    });
+    expect(wrapperOf('ghost').props.pointerEvents).toBeUndefined();
+    act(() => {
+      toast.dismiss(id);
+    });
+
+    expect(wrapperOf('ghost').props.pointerEvents).toBe('none');
+  });
+
+  it('on Android, the tap that fans a stack out does not also dismiss the toast', () => {
+    jest.replaceProperty(Platform, 'OS', 'android');
+    render(<Toaster visibleToasts={3} toastOptions={{ duration: 60000 }} />);
+    let front = '';
+    act(() => {
+      toast('first');
+      front = toast('second');
+    });
+
+    const target = screen.getByText('second');
+    fireEvent(target, 'pressIn');
+    fireEvent(target, 'pressOut');
+    fireEvent.press(target);
+
+    expect(getState().toasts.find((t) => t.id === front)?.dismissed).toBeFalsy();
+    expect(tucked('first')).toBe(false);
+  });
+
+  it('scales a left toast about its own left edge, not the middle of the screen', () => {
+    render(<Toaster position="top-left" />);
+    act(() => {
+      toast('left');
+    });
+
+    const style = StyleSheet.flatten(wrapperOf('left').props.style) as { transformOrigin?: string };
+    expect(style.transformOrigin).toBe('left top');
+  });
+
+  it('scales a bottom-right toast about its bottom right corner', () => {
+    render(<Toaster position="bottom-right" />);
+    act(() => {
+      toast('right');
+    });
+
+    const style = StyleSheet.flatten(wrapperOf('right').props.style) as { transformOrigin?: string };
+    expect(style.transformOrigin).toBe('right bottom');
   });
 });
 

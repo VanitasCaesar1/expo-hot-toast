@@ -308,7 +308,7 @@ export function useToastMotion({
     },
     (settled, previous) => {
       'worklet';
-      if (settled !== previous) runOnJS(setTuckSettled)(settled);
+      if (settled !== (previous ?? false)) runOnJS(setTuckSettled)(settled);
     },
     [],
   );
