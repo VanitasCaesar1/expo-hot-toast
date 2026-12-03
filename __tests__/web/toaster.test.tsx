@@ -10,6 +10,12 @@ let container: HTMLDivElement;
 let root: Root;
 
 beforeEach(() => {
+  Object.defineProperty(HTMLElement.prototype, 'offsetHeight', {
+    configurable: true,
+    get() {
+      return (this as HTMLElement).classList.contains('eht-content') ? 40 : 0;
+    },
+  });
   __resetStore();
   __resetProgress();
   container = document.createElement('div');
@@ -21,12 +27,18 @@ afterEach(() => {
   act(() => root.unmount());
   container.remove();
   vi.useRealTimers();
+  if (offsetHeight) Object.defineProperty(HTMLElement.prototype, 'offsetHeight', offsetHeight);
 });
 
 const mount = (props: Parameters<typeof Toaster>[0] = {}) => act(() => root.render(<Toaster {...props} />));
 const show = (fire: () => unknown) => act(() => void fire());
 const toasts = () => [...container.querySelectorAll<HTMLElement>('.eht-toast')];
 const byText = (text: string) => toasts().find((t) => t.textContent?.includes(text));
+const items = () => [...container.querySelectorAll<HTMLElement>('.eht-item')];
+const item = (text: string) => items().find((i) => i.textContent?.includes(text))!;
+
+// jsdom has no layout: every toast's content is 40px tall.
+const offsetHeight = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetHeight');
 
 function pointer(el: Element, type: string, x: number, y: number, timeStamp?: number) {
   const event = new PointerEvent(type, { bubbles: true, clientX: x, clientY: y, pointerId: 1, pointerType: 'touch', button: 0 });
@@ -211,34 +223,169 @@ describe('expo-hot-toast/web', () => {
     expect(container.querySelector('.eht-item')?.getAttribute('data-state')).not.toBe('leaving');
   });
 
-  it('collapses a stacked Toaster, and fans it out under the pointer', () => {
+  it('collapses a stack by default, newest in front, and fans it out under the pointer', () => {
     vi.useFakeTimers();
-    mount({ stacked: true });
+    mount();
     show(() => toast('One'));
     show(() => toast('Two'));
     show(() => toast('Three'));
-    const items = () => [...container.querySelectorAll<HTMLElement>('.eht-item')];
-    // The newest is in front; the two behind are tucked.
+    // The newest is first in the tree and at the edge; the two behind are tucked.
+    expect(items().map((i) => i.textContent)).toEqual(['Three', 'Two', 'One']);
     expect(items().map((i) => i.hasAttribute('data-tucked'))).toEqual([false, true, true]);
-    expect((items()[2]!.firstElementChild as HTMLElement).style.transform).toContain('scale(0.88)');
+    expect(items().map((i) => i.style.transform)).toEqual(['translateY(0px) scale(1)', 'translateY(10px) scale(0.95)', 'translateY(20px) scale(0.9)']);
+    // Tucked toasts take the front toast's height; the front keeps its own.
+    expect(toasts().map((t) => t.style.height)).toEqual(['', '40px', '40px']);
     act(() => void items()[0]!.dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse' })));
     expect(items().some((i) => i.hasAttribute('data-tucked'))).toBe(false);
+    expect(items().map((i) => i.style.transform)).toEqual(['translateY(0px) scale(1)', 'translateY(54px) scale(1)', 'translateY(108px) scale(1)']);
     act(() => void items()[0]!.dispatchEvent(new PointerEvent('pointerout', { bubbles: true, pointerType: 'mouse' })));
     act(() => void vi.advanceTimersByTime(2600));
     expect(items()[1]!.hasAttribute('data-tucked')).toBe(true);
   });
 
+  it('lists every toast with a gap when not stacked, from the bottom edge up', () => {
+    mount({ stacked: false, position: 'bottom-center' });
+    show(() => toast('One'));
+    show(() => toast('Two'));
+    expect(items().map((i) => i.style.transform)).toEqual(['translateY(0px) scale(1)', 'translateY(-54px) scale(1)']);
+    expect(items().map((i) => i.style.bottom)).toEqual(['0px', '0px']);
+  });
+
+  it('puts the oldest in front with reverseOrder', () => {
+    mount({ reverseOrder: true });
+    show(() => toast('One'));
+    show(() => toast('Two'));
+    expect(items().map((i) => i.textContent)).toEqual(['One', 'Two']);
+    expect(items().map((i) => i.hasAttribute('data-tucked'))).toEqual([false, true]);
+  });
+
   it('brings the next toast to the front of a stack the moment the front one leaves', () => {
-    mount({ stacked: true });
+    mount();
     let front = '';
     show(() => toast('one'));
     show(() => toast('two'));
     show(() => (front = toast('three')));
     show(() => toast.dismiss(front));
-    const item = (text: string) => [...container.querySelectorAll<HTMLElement>('.eht-item')].find((i) => i.textContent?.includes(text))!;
     expect(item('three').getAttribute('data-state')).toBe('leaving');
     expect(item('two').hasAttribute('data-tucked')).toBe(false);
     expect(item('one').hasAttribute('data-tucked')).toBe(true);
+    expect(item('two').style.transform).toBe('translateY(0px) scale(1)');
+  });
+
+  it('keeps a leaving toast where it was while its siblings close the gap', () => {
+    mount({ stacked: false });
+    let middle = '';
+    show(() => toast('one'));
+    show(() => (middle = toast('two')));
+    show(() => toast('three'));
+    // Newest first: three 0, two 54, one 108.
+    expect(item('one').style.transform).toBe('translateY(108px) scale(1)');
+    show(() => toast.dismiss(middle));
+    expect(item('two').getAttribute('data-state')).toBe('leaving');
+    expect(item('two').style.transform).toBe('translateY(54px) scale(1)');
+    expect(item('one').style.transform).toBe('translateY(54px) scale(1)');
+    expect(item('three').style.transform).toBe('translateY(0px) scale(1)');
+    // It stays above its replacement.
+    expect(Number(item('two').style.zIndex)).toBeGreaterThan(Number(item('one').style.zIndex));
+  });
+
+  it('hides tucked toasts from assistive tech', () => {
+    mount();
+    show(() => toast('One'));
+    show(() => toast('Two'));
+    expect(item('Two').getAttribute('aria-hidden')).toBeNull();
+    expect(item('One').getAttribute('aria-hidden')).toBe('true');
+    // The live region is still the Toaster's root.
+    expect(container.querySelector('[data-expo-hot-toast]')!.getAttribute('aria-live')).toBe('polite');
+  });
+
+  it('fans a collapsed stack out on a tap without pressing the toast', () => {
+    const onPress = vi.fn();
+    mount();
+    show(() => toast('One'));
+    show(() => toast('Two', { onPress }));
+    act(() => byText('Two')!.click());
+    expect(onPress).not.toHaveBeenCalled();
+    expect(items().some((i) => i.hasAttribute('data-tucked'))).toBe(false);
+    expect(item('Two').getAttribute('data-state')).not.toBe('leaving');
+    // Fanned out, a tap acts on the toast.
+    act(() => byText('Two')!.click());
+    expect(onPress).toHaveBeenCalledTimes(1);
+  });
+
+  it('holds the timers while a tap keeps the stack open, and folds it back later', () => {
+    vi.useFakeTimers();
+    mount();
+    show(() => toast('One', { duration: 1000 }));
+    show(() => toast('Two', { duration: 1000 }));
+    act(() => byText('Two')!.click());
+    expect(getState().pausedAt).not.toBeUndefined();
+    act(() => void vi.advanceTimersByTime(2600));
+    expect(getState().pausedAt).toBeUndefined();
+    expect(item('One').hasAttribute('data-tucked')).toBe(true);
+  });
+
+  it('acts on a tap straight away with a single toast', () => {
+    const onPress = vi.fn();
+    mount();
+    show(() => toast('Alone', { onPress }));
+    act(() => byText('Alone')!.click());
+    expect(onPress).toHaveBeenCalledTimes(1);
+  });
+
+  it('only fades under Reduce Motion', () => {
+    const original = window.matchMedia;
+    window.matchMedia = ((query: string) => ({ ...original(query), matches: query.includes('prefers-reduced-motion') })) as typeof window.matchMedia;
+    try {
+      mount();
+      show(() => toast('Quiet'));
+      const style = item('Quiet').style;
+      expect(style.getPropertyValue('--eht-from-y')).toBe('0%');
+      expect(style.getPropertyValue('--eht-from-scale')).toBe('1');
+      expect(style.getPropertyValue('--eht-stack-dur')).toBe('0ms');
+      expect(Number.parseFloat(style.getPropertyValue('--eht-enter'))).toBeLessThanOrEqual(200);
+      expect(byText('Quiet')!.style.getPropertyValue('--eht-press-scale')).toBe('1');
+    } finally {
+      window.matchMedia = original;
+    }
+  });
+
+  it('arrives from the edge on the default motion', () => {
+    mount();
+    show(() => toast('Hi'));
+    const style = item('Hi').style;
+    expect(style.getPropertyValue('--eht-enter')).toBe('320ms');
+    expect(style.getPropertyValue('--eht-exit')).toBe('210ms');
+    expect(style.getPropertyValue('--eht-from-scale')).toBe('0.96');
+    expect(style.getPropertyValue('--eht-from-y')).toBe('-40%');
+  });
+
+  it('shrinks a toast while it is pressed', () => {
+    mount();
+    show(() => toast('Press'));
+    const el = byText('Press')!;
+    pointer(el, 'pointerdown', 10, 10);
+    expect(el.hasAttribute('data-pressed')).toBe(true);
+    expect(el.style.getPropertyValue('--eht-press-scale')).toBe('0.97');
+    pointer(el, 'pointerup', 10, 10);
+    expect(el.hasAttribute('data-pressed')).toBe(false);
+  });
+
+  it('shows no status glyph under the Material preset, but keeps a spinner and own icons', () => {
+    mount({ preset: 'material', stacked: false });
+    show(() => toast.success('Plain'));
+    show(() => toast.loading('Working'));
+    show(() => toast.success('Own', { icon: '★' }));
+    expect(byText('Plain')!.querySelector('svg')).toBeNull();
+    expect(byText('Working')!.querySelector('.eht-spinner')).toBeTruthy();
+    expect(byText('Own')!.querySelector('.eht-icon')!.textContent).toBe('★');
+  });
+
+  it('shows only one snackbar at a time under the Material preset', () => {
+    mount({ preset: 'material' });
+    show(() => toast('First'));
+    show(() => toast('Second'));
+    expect(items().filter((i) => i.getAttribute('data-state') !== 'leaving').map((i) => i.textContent)).toEqual(['Second']);
   });
 
   it('lets go of the pause when a toast leaves from under the mouse', () => {
