@@ -1,7 +1,7 @@
 import * as React from 'react';
 import { I18nManager, PixelRatio, Platform, Pressable, StyleSheet, Text, View, useColorScheme } from 'react-native';
 import type { StyleProp, TextStyle, ViewStyle } from 'react-native';
-import Animated, { useSharedValue } from 'react-native-reanimated';
+import Animated from 'react-native-reanimated';
 import { GestureDetector } from 'react-native-gesture-handler';
 import type { DismissReason, SwipeDirection, Toast, ToastSlot } from '../core/types';
 import { resolveValue } from '../core/store';
@@ -10,7 +10,6 @@ import { resolvePreset, resolveVariant, variantMotion, variantTheme } from '../c
 import { applyOwnProgress, progressValue } from '../core/progress';
 import { STACK_PEEK } from '../core/stack-math';
 import type { StackAnchor } from '../core/stack-math';
-import type { StackSlot } from './toast-motion';
 import { bolder, useBoldText } from '../utils/a11y';
 import { withAlpha } from '../utils/color';
 import { Avatar, Chevron, CountBadge, CountdownRing, ProgressBar, ProgressPercent, ProgressRing } from './parts';
@@ -18,7 +17,7 @@ import { toast as toastApi } from '../core/toast';
 import { GlassSurface, GLASS_SUPPORTED } from './glass-surface';
 import { ToastIcon, CloseIcon } from './icons';
 import type { ToastIconKind } from './icons';
-import { exitDurationFor, useToastMotion } from './toast-motion';
+import { exitDurationFor, useOwnStack, useToastMotion } from './toast-motion';
 import { triggerSelectionHaptic } from '../utils/haptics';
 
 import { ToastBarContext } from './toast-bar-types';
@@ -174,12 +173,13 @@ function ToastBarBody({
   const selectionHaptics = (selectionHapticsProp ?? slot?.selectionHaptics ?? false) && toast.haptics !== false;
   // A bar rendered outside a Toaster has no stack: it keeps its own record and
   // stays fanned out.
-  const ownHeights = useSharedValue<Record<string, number>>({});
-  const ownExpand = useSharedValue(1);
-  const ownSlots = useSharedValue<Record<string, StackSlot>>({ [toast.id]: { index: 0, ahead: [] } });
-  const slots = slotsProp ?? slot?.slots ?? ownSlots;
-  const heights = heightsProp ?? slot?.heights ?? ownHeights;
-  const expand = expandProp ?? slot?.expand ?? ownExpand;
+  const givenSlots = slotsProp ?? slot?.slots;
+  const givenHeights = heightsProp ?? slot?.heights;
+  const givenExpand = expandProp ?? slot?.expand;
+  const own = useOwnStack(toast.id, !givenSlots || !givenHeights || !givenExpand);
+  const slots = givenSlots ?? own!.slots;
+  const heights = givenHeights ?? own!.heights;
+  const expand = givenExpand ?? own!.expand;
   const onDismiss =
     onDismissProp ??
     slot?.onDismiss ??
@@ -323,6 +323,16 @@ function ToastBarBody({
   // A progress bar says "working" already; a spinner beside it would repeat it.
   const hideSpinner = hasProgress && !ring && iconKind === 'loading';
   const iconSize = theme.iconSize;
+  // A built-in glyph takes the icon slot's style on its own view, so it needs
+  // no wrapper: one native view fewer per toast. A class name still gets the
+  // wrapper, since NativeWind reads it off a View.
+  const builtInGlyph = resolvedIcon === undefined && setIcon == null && !toast.classNames?.icon;
+  const ownIconStyle = toast.iconStyle;
+  const slotIconStyle = toast.styles?.icon;
+  const glyphStyle = React.useMemo(
+    () => [ownIconStyle, slotIconStyle as StyleProp<ViewStyle>],
+    [ownIconStyle, slotIconStyle],
+  );
   const glyph =
     resolvedIcon ??
     setIcon ??
@@ -333,6 +343,7 @@ function ToastBarBody({
         theme={theme}
         iconTheme={toast.iconTheme}
         reduceMotion={reduceMotion}
+        style={builtInGlyph ? glyphStyle : undefined}
       />
     ));
   const accent = toast.iconTheme?.primary ?? (rich ? rich.color : theme.actionColor);
@@ -348,7 +359,9 @@ function ToastBarBody({
       trackColor={withAlpha(theme.color, 0.16)}
       reduceMotion={reduceMotion}
     />
-  ) : !showIcon ? null : (
+  ) : !showIcon ? null : builtInGlyph ? (
+    glyph
+  ) : (
     <View style={[styles.icon, toast.iconStyle, slotStyle('icon') as StyleProp<ViewStyle>]} {...slotClass('icon')}>
       {glyph}
     </View>
@@ -638,6 +651,10 @@ function ToastBarBody({
     close,
   ];
 
+  // The common toast's row is the animated content view itself: one native
+  // view fewer per toast. A HUD, an expandable toast and a render prop keep
+  // their own container inside it.
+  const flatRow = !hud && !expandable && !children;
   const row = hud ? (
     // A HUD stacks: the icon above the text, and any buttons under both.
     <View style={[styles.hud, { minWidth: HUD_MIN_WIDTH - theme.paddingHorizontal * 2 }, slotStyle('content') as StyleProp<ViewStyle>]} {...slotClass('content')}>
@@ -645,7 +662,7 @@ function ToastBarBody({
       {texts}
       {buttons.some(Boolean) ? <View style={styles.hudButtons}>{buttons}</View> : null}
     </View>
-  ) : (
+  ) : flatRow ? null : (
     <View style={[styles.row, slotStyle('content') as StyleProp<ViewStyle>]} {...slotClass('content')}>
       {defaultIcon}
       {texts}
@@ -768,46 +785,59 @@ function ToastBarBody({
             // What happens, not how: VoiceOver already says how to activate.
             toast.onPress ? 'Opens the message' : tapToDismiss && !hasButtons ? 'Dismisses the message' : undefined
           }
-          style={[styles.pressable, { alignItems: align }]}
           // The natural height: nothing above this view clamps it.
           onLayout={(event) => motionState.measure(event.nativeEvent.layout.height)}
+          // The pressable is the surface's own box: no full-width view in
+          // between, and a tap beside a pill is not a tap on it.
+          style={[
+            styles.surfaceWrap,
+            // Unstyled leaves the padding and corners out altogether rather
+            // than zeroing them, so classes on the toast can set them.
+            unstyled
+              ? { maxWidth: theme.maxWidth, gap: theme.gap }
+              : {
+                  borderRadius: surfaceRadius,
+                  // iOS renders a continuous corner curve as one smooth arc
+                  // across adjoining corners; a plain borderRadius leaves a
+                  // visible crease where they meet.
+                  borderCurve: 'continuous',
+                  paddingVertical: theme.paddingVertical,
+                  paddingHorizontal: theme.paddingHorizontal,
+                  maxWidth: theme.maxWidth,
+                  gap: theme.gap,
+                },
+            // A snackbar, banner or card stretches to the stack's width.
+            theme.fill && styles.fill,
+            // A banner reaches under the status bar or home indicator.
+            !unstyled && edgeInset > 0 && (atTop ? { paddingTop: theme.paddingVertical + edgeInset } : { paddingBottom: theme.paddingVertical + edgeInset }),
+            // Applied last so a consumer's `style` can override any token,
+            // which is the precedence the store's merge already assumes.
+            toast.style,
+            slotStyle('toast') as StyleProp<ViewStyle>,
+          ]}
+          {...slotClass('toast')}
         >
-          <View
+          {unstyled ? null : layer}
+          <Animated.View
             style={[
-              styles.surfaceWrap,
-              // Unstyled leaves the padding and corners out altogether rather
-              // than zeroing them, so classes on the toast can set them.
-              unstyled
-                ? { maxWidth: theme.maxWidth, gap: theme.gap }
-                : {
-                    borderRadius: surfaceRadius,
-                    // iOS renders a continuous corner curve as one smooth arc
-                    // across adjoining corners; a plain borderRadius leaves a
-                    // visible crease where they meet.
-                    borderCurve: 'continuous',
-                    paddingVertical: theme.paddingVertical,
-                    paddingHorizontal: theme.paddingHorizontal,
-                    maxWidth: theme.maxWidth,
-                    gap: theme.gap,
-                  },
-              // A snackbar, banner or card stretches to the stack's width.
-              theme.fill && styles.fill,
-              // A banner reaches under the status bar or home indicator.
-              !unstyled && edgeInset > 0 && (atTop ? { paddingTop: theme.paddingVertical + edgeInset } : { paddingBottom: theme.paddingVertical + edgeInset }),
-              // Applied last so a consumer's `style` can override any token,
-              // which is the precedence the store's merge already assumes.
-              toast.style,
-              slotStyle('toast') as StyleProp<ViewStyle>,
+              styles.content,
+              flatRow && styles.row,
+              flatRow && (slotStyle('content') as StyleProp<ViewStyle>),
+              contentDetached ? null : motionState.contentStyle,
+              stacked && tuckSettled && styles.tucked,
             ]}
-            {...slotClass('toast')}
+            {...(flatRow ? slotClass('content') : null)}
           >
-            {unstyled ? null : layer}
-            <Animated.View
-              style={[styles.content, contentDetached ? null : motionState.contentStyle, stacked && tuckSettled && styles.tucked]}
-            >
-              {content}
-            </Animated.View>
-          </View>
+            {flatRow ? (
+              <>
+                {defaultIcon}
+                {texts}
+                {buttons}
+              </>
+            ) : (
+              content
+            )}
+          </Animated.View>
         </Pressable>
       </Animated.View>
     </GestureDetector>

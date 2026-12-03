@@ -164,7 +164,8 @@ describe('ToastBar icon', () => {
   /** A type change's pop is the only animation delayed by `iconPopDelay` (333 here). */
   const popStarts = (spies: ReturnType<typeof spyTimings>) =>
     spies.delay.mock.calls.filter((call) => call[0] === 333);
-  const iconWrapper = () => hosts('View').find((node) => flattened(node.props.style).marginRight === 7)!;
+  // A built-in glyph carries the icon slot's style on its own Svg; there is no wrapper.
+  const iconWrapper = () => [...hosts('View'), ...hosts('Svg')].find((node) => flattened(node.props.style).marginRight === 7)!;
 
   it('rides the content: no transform or opacity of its own, no delayed pop', () => {
     const spies = spyTimings();

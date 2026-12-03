@@ -228,7 +228,7 @@ describe('Toaster render prop with a drop-in ToastBar', () => {
     });
 
     // The toast's maxWidth wins; the Toaster's gap, which the toast did not set, survives.
-    const surfaces = hosts('View')
+    const surfaces = surfaceHosts()
       .map((node) => flatten(node.props.style))
       .filter((style) => style.maxWidth === 99);
     expect(surfaces).toHaveLength(2);
@@ -281,6 +281,11 @@ function hosts(name: string): HostNode[] {
   ).UNSAFE_queryAllByType(name);
 }
 
+/** Views and the pressable, which is the toast's surface box. */
+function surfaceHosts(): HostNode[] {
+  return [...hosts('View'), ...hosts('Pressable')];
+}
+
 function flatten(style: unknown): Record<string, any> {
   if (!style) return {};
   if (!Array.isArray(style)) return style as Record<string, any>;
@@ -291,7 +296,7 @@ function flatten(style: unknown): Record<string, any> {
 
 /** First View whose flattened style satisfies `predicate`. */
 function find(predicate: (style: Record<string, any>) => boolean): HostNode | null {
-  return hosts('View').find((node) => predicate(flatten(node.props.style))) ?? null;
+  return surfaceHosts().find((node) => predicate(flatten(node.props.style))) ?? null;
 }
 
 /** A toast's visibility flags, as the store sets them while it leaves. */
