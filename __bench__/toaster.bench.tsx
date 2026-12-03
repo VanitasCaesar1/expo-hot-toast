@@ -14,6 +14,8 @@
  * - hostViews: host views mounted per visible toast (bursts: once settled).
  * - glassViews: glass material views mounted.
  * - layoutAnims: host views carrying a Reanimated layout animation.
+ * - layoutRuns: times a toast with a layout animation moved among its siblings,
+ *   so the animation ran natively (the counterpart of `animations` for the old engine).
  *
  * Reanimated is mocked under Jest, so UI-thread frame time is not measured
  * here. The counters above are the work that frame time is made of.
@@ -86,6 +88,7 @@ interface Sample {
   animations: number;
   hostViews: number;
   layoutAnims: number;
+  layoutRuns: number;
   glassViews: number;
 }
 
@@ -123,6 +126,32 @@ function fireLayouts() {
   }
 }
 
+/**
+ * Layout-animation runs: a view with a Reanimated `layout` prop animates natively
+ * whenever its toast moves among its siblings. Counted once per toast per move,
+ * by the position of the nearest keyed ancestor (the toast's own slot).
+ */
+type Fiber = { key: string | null; index: number; return: Fiber | null; child: Fiber | null; sibling: Fiber | null };
+let slotSig = new Map<string, string>();
+let layoutRuns = 0;
+function countLayoutRuns() {
+  if (!currentRoot) return;
+  const seen = new Set<string>();
+  const nodes = currentRoot.findAll((n) => typeof n.type === 'string' && Boolean(n.props.layout));
+  for (const n of nodes) {
+    let f = (n as unknown as { _fiber?: Fiber })._fiber ?? null;
+    while (f && f.key == null) f = f.return;
+    if (!f || !f.return || seen.has(f.key!)) continue;
+    seen.add(f.key!);
+    let count = 0;
+    for (let c = f.return.child; c; c = c.sibling) count += 1;
+    const sig = `${f.index}/${count}`;
+    const before = slotSig.get(f.key!);
+    if (before !== undefined && before !== sig) layoutRuns += 1;
+    slotSig.set(f.key!, sig);
+  }
+}
+
 const advance = (ms: number) => {
   act(() => {
     jest.advanceTimersByTime(Math.min(ms, 16));
@@ -130,6 +159,7 @@ const advance = (ms: number) => {
   act(() => {
     fireLayouts();
   });
+  countLayoutRuns();
   if (ms > 16) {
     act(() => {
       jest.advanceTimersByTime(ms - 16);
@@ -291,6 +321,8 @@ function measure(scenario: Scenario): Sample {
   console.error = realError;
   currentRoot = (utils as unknown as { UNSAFE_root: Root }).UNSAFE_root;
   laidOut = new WeakSet();
+  slotSig = new Map();
+  layoutRuns = 0;
   // Mount and the async accessibility probes are not part of the scenario.
   advance(50);
   jsMs = 0;
@@ -314,6 +346,7 @@ function measure(scenario: Scenario): Sample {
     });
     counted = true;
   };
+  layoutRuns = 0;
   const t0 = process.hrtime.bigint();
   scenario.run((ms) => advance(ms), count);
   const wallMs = Number(process.hrtime.bigint() - t0) / 1e6;
@@ -327,6 +360,7 @@ function measure(scenario: Scenario): Sample {
     animations: counters.animations,
     hostViews: Math.round(hostViews / visible),
     layoutAnims,
+    layoutRuns,
     glassViews,
   };
   act(() => {
@@ -356,6 +390,7 @@ describe('toaster bench', () => {
         animations: pick('animations'),
         hostViews: pick('hostViews'),
         layoutAnims: pick('layoutAnims'),
+        layoutRuns: pick('layoutRuns'),
         glassViews: pick('glassViews'),
       };
     });
