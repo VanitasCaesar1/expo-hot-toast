@@ -5,10 +5,6 @@ export const styles = StyleSheet.create({
     width: '100%',
     alignItems: 'center',
   },
-  pressable: {
-    width: '100%',
-    alignItems: 'center',
-  },
   surfaceWrap: {
     // Hugs its content, up to `maxWidth`, like react-hot-toast's pill.
     flexShrink: 1,

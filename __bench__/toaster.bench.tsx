@@ -16,6 +16,14 @@
  * - layoutAnims: host views carrying a Reanimated layout animation.
  * - layoutRuns: times a toast with a layout animation moved among its siblings,
  *   so the animation ran natively (the counterpart of `animations` for the old engine).
+ * - sharedValues: shared values created (useSharedValue, makeMutable). Each is
+ *   an object both threads hold.
+ * - mappers: UI-thread mappers registered (animated styles, animated props,
+ *   reactions, derived values). Each re-runs on the UI thread on every frame
+ *   one of its inputs moves.
+ *
+ * Animations finish at the end of each step of 200 ms or more (the stub's
+ * `__flush`), so the renders their completion callbacks cause are counted.
  *
  * Reanimated is mocked under Jest, so UI-thread frame time is not measured
  * here. The counters above are the work that frame time is made of.
@@ -42,7 +50,7 @@ jest.mock('expo-glass-effect', () => ({
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const Reanimated = require('react-native-reanimated');
 
-const counters = { hookRenders: 0, animations: 0, jsHops: 0 };
+const counters = { hookRenders: 0, animations: 0, jsHops: 0, sharedValues: 0, mappers: 0 };
 const wrap = (name: string, counter: keyof typeof counters) => {
   const original = Reanimated[name];
   if (typeof original !== 'function') return;
@@ -53,6 +61,28 @@ const wrap = (name: string, counter: keyof typeof counters) => {
 };
 wrap('useAnimatedStyle', 'hookRenders');
 wrap('useAnimatedProps', 'hookRenders');
+// Counted once per component instance: on its first render.
+const once = (name: string, counter: keyof typeof counters) => {
+  const original = Reanimated[name];
+  if (typeof original !== 'function') return;
+  Reanimated[name] = (...args: unknown[]) => {
+    const first = React.useRef(true);
+    if (first.current) {
+      first.current = false;
+      counters[counter] += 1;
+    }
+    return original(...args);
+  };
+};
+once('useSharedValue', 'sharedValues');
+for (const fn of ['useAnimatedStyle', 'useAnimatedProps', 'useAnimatedReaction', 'useDerivedValue']) once(fn, 'mappers');
+{
+  const original = Reanimated.makeMutable;
+  Reanimated.makeMutable = (...args: unknown[]) => {
+    counters.sharedValues += 1;
+    return original(...args);
+  };
+}
 for (const fn of ['withTiming', 'withSpring', 'withDelay', 'withSequence', 'withRepeat', 'withDecay']) {
   wrap(fn, 'animations');
 }
@@ -90,6 +120,8 @@ interface Sample {
   layoutAnims: number;
   layoutRuns: number;
   glassViews: number;
+  sharedValues: number;
+  mappers: number;
 }
 
 type Scenario = {
@@ -163,6 +195,12 @@ const advance = (ms: number) => {
   if (ms > 16) {
     act(() => {
       jest.advanceTimersByTime(ms - 16);
+    });
+  }
+  // Long enough for the enter, exit and stack springs to finish.
+  if (ms >= 200) {
+    act(() => {
+      Reanimated.__flush();
     });
   }
 };
@@ -301,6 +339,8 @@ function measure(scenario: Scenario): Sample {
   counters.hookRenders = 0;
   counters.animations = 0;
   counters.jsHops = 0;
+  counters.sharedValues = 0;
+  counters.mappers = 0;
   let jsMs = 0;
   let commits = 0;
   const onRender = (_id: string, _phase: string, actual: number) => {
@@ -330,6 +370,8 @@ function measure(scenario: Scenario): Sample {
   counters.hookRenders = 0;
   counters.animations = 0;
   counters.jsHops = 0;
+  counters.sharedValues = 0;
+  counters.mappers = 0;
 
   let hostViews = 0;
   let layoutAnims = 0;
@@ -362,6 +404,8 @@ function measure(scenario: Scenario): Sample {
     layoutAnims,
     layoutRuns,
     glassViews,
+    sharedValues: counters.sharedValues,
+    mappers: counters.mappers,
   };
   act(() => {
     utils.unmount();
@@ -392,6 +436,8 @@ describe('toaster bench', () => {
         layoutAnims: pick('layoutAnims'),
         layoutRuns: pick('layoutRuns'),
         glassViews: pick('glassViews'),
+        sharedValues: pick('sharedValues'),
+        mappers: pick('mappers'),
       };
     });
   }

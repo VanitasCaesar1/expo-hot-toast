@@ -185,16 +185,17 @@ describe('ToastBar — icons', () => {
     expect(getSvg('Svg').props.height).toBe(30);
   });
 
-  it('forwards an iconStyle prop onto the icon wrapper', () => {
+  it('forwards an iconStyle prop onto the icon slot', () => {
     // `iconStyle` is a documented ToastOptions field and the store merges it
     // onto every toast, so the bar is the only place that can apply it. It
     // targets the icon *slot* rather than the glyph, so a consumer can push
     // spacing or tint around the icon without restyling the SVG itself.
     renderBar({ type: 'success', iconStyle: { marginRight: 7 } });
 
-    const wrapper = getViews().find((node) => flatten(node.props.style).marginRight === 7);
+    // A built-in glyph takes it on its own Svg, with no wrapper view around it.
+    const slot = [...getViews(), ...queryAllHosts('Svg')].find((node) => flatten(node.props.style).marginRight === 7);
 
-    expect(wrapper).toBeTruthy();
+    expect(slot).toBeTruthy();
   });
 
   it('applies a textStyle prop onto the message', () => {
@@ -491,7 +492,8 @@ function getActivityIndicators(): HostNode[] {
 
 /** Plain host views, for locating whichever wrapper a style prop landed on. */
 function getViews(): HostNode[] {
-  return queryAllHosts('View');
+  // The pressable is the toast's surface box, so it counts as a view here.
+  return [...queryAllHosts('View'), ...queryAllHosts('Pressable')];
 }
 
 /**

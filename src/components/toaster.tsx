@@ -25,7 +25,7 @@ import { useReduceMotion, useReduceTransparency, useScreenReaderEnabled, announc
 import { DEFAULT_HAPTICS, triggerToastHaptic } from '../utils/haptics';
 import { ToastBar, ToastBarContext } from './toast-bar';
 import type { ToastBarContextValue, ToastIcons } from './toast-bar';
-import { useToastMotion } from './toast-motion';
+import { useOwnStack, useToastMotion } from './toast-motion';
 import type { HeightsValue, SlotsValue, StackSlot } from './toast-motion';
 import { STACK_PEEK, stackDirection } from '../core/stack-math';
 import type { StackAnchor } from '../core/stack-math';
@@ -738,9 +738,7 @@ function glassKey(glass: boolean | GlassConfig): string {
  */
 function PlacedToast({ toast: t, bar, children }: { toast: Toast; bar: ToastBarContextValue; children?: React.ReactNode }) {
   const { theme, anchor = 'top', slots, heights, expand, frame } = bar;
-  const own = useSharedValue<Record<string, number>>({});
-  const ownExpand = useSharedValue(1);
-  const ownSlots = useSharedValue<Record<string, StackSlot>>({ [t.id]: { index: 0, ahead: [] } });
+  const own = useOwnStack(t.id, !slots || !heights || !expand);
   const { transformStyle, contentStyle, measure } = useToastMotion({
     id: t.id,
     // A toast pushed out by newer ones leaves like a dismissed one.
@@ -748,9 +746,9 @@ function PlacedToast({ toast: t, bar, children }: { toast: Toast; bar: ToastBarC
     motion: theme.motion,
     anchor,
     reverseOrder: bar.reverseOrder,
-    slots: slots ?? ownSlots,
-    heights: heights ?? own,
-    expand: expand ?? ownExpand,
+    slots: slots ?? own!.slots,
+    heights: heights ?? own!.heights,
+    expand: expand ?? own!.expand,
     gap: bar.gap ?? 14,
     peek: bar.peek ?? STACK_PEEK,
     liquid: false,

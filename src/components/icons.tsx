@@ -1,5 +1,6 @@
 import * as React from 'react';
 import { ActivityIndicator, View } from 'react-native';
+import type { StyleProp, ViewStyle } from 'react-native';
 import Svg, { Circle, Path } from 'react-native-svg';
 import Animated, {
   Easing,
@@ -24,6 +25,8 @@ export interface ToastIconProps {
    * this covers the strokes themselves.
    */
   reduceMotion?: boolean;
+  /** Placed on the glyph's own view, so the bar needs no wrapper around it. */
+  style?: StyleProp<ViewStyle>;
 }
 
 /** Short leg first, then the long one: the draw-in runs from the path's start. */
@@ -51,13 +54,14 @@ export function ToastIcon({
   theme,
   iconTheme,
   reduceMotion = false,
+  style,
 }: ToastIconProps) {
   // Only these kinds have a glyph; any other (blank, custom) draws nothing.
   if (kind !== 'success' && kind !== 'error' && kind !== 'loading' && kind !== 'info' && kind !== 'warning') return null;
 
   if (kind === 'loading') {
     return (
-      <View style={{ width: size, height: size, alignItems: 'center', justifyContent: 'center' }}>
+      <View style={[{ width: size, height: size, alignItems: 'center', justifyContent: 'center' }, style]}>
         <ActivityIndicator size="small" color={iconTheme?.primary ?? theme.color} />
       </View>
     );
@@ -66,11 +70,11 @@ export function ToastIcon({
   const accent = iconTheme?.primary ?? theme.accents[kind];
 
   // One component per glyph, so a type change in place mounts a fresh one.
-  if (kind === 'success') return <SuccessGlyph size={size} color={accent} reduceMotion={reduceMotion} />;
+  if (kind === 'success') return <SuccessGlyph size={size} color={accent} reduceMotion={reduceMotion} style={style} />;
   const markDelay = theme.motion.iconPopDelay + ERROR_MARK_LAG;
-  if (kind === 'info') return <InfoGlyph size={size} color={accent} reduceMotion={reduceMotion} markDelay={markDelay} />;
-  if (kind === 'warning') return <WarningGlyph size={size} color={accent} reduceMotion={reduceMotion} markDelay={markDelay} />;
-  return <ErrorGlyph size={size} color={accent} reduceMotion={reduceMotion} markDelay={markDelay} />;
+  if (kind === 'info') return <InfoGlyph size={size} color={accent} reduceMotion={reduceMotion} style={style} markDelay={markDelay} />;
+  if (kind === 'warning') return <WarningGlyph size={size} color={accent} reduceMotion={reduceMotion} style={style} markDelay={markDelay} />;
+  return <ErrorGlyph size={size} color={accent} reduceMotion={reduceMotion} style={style} markDelay={markDelay} />;
 }
 
 /** The mark inside a glyph fades in after the outline. */
@@ -88,10 +92,10 @@ function useMark(reduceMotion: boolean, markDelay: number) {
 }
 
 /** A circle with an i: the dot above the stem, the reverse of the error mark. */
-function InfoGlyph({ size, color, reduceMotion, markDelay }: GlyphProps & { markDelay: number }) {
+function InfoGlyph({ size, color, reduceMotion, markDelay, style }: GlyphProps & { markDelay: number }) {
   const animatedProps = useMark(reduceMotion, markDelay);
   return (
-    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none" style={style}>
       <Circle cx="12" cy="12" r="9.2" stroke={color} strokeWidth={2.2} fill="none" />
       <AnimatedPath d="M12 11.2v5.2M12 7.9h.01" stroke={color} strokeWidth={2.4} strokeLinecap="round" animatedProps={animatedProps} />
     </Svg>
@@ -99,10 +103,10 @@ function InfoGlyph({ size, color, reduceMotion, markDelay }: GlyphProps & { mark
 }
 
 /** A rounded triangle with an exclamation mark. */
-function WarningGlyph({ size, color, reduceMotion, markDelay }: GlyphProps & { markDelay: number }) {
+function WarningGlyph({ size, color, reduceMotion, markDelay, style }: GlyphProps & { markDelay: number }) {
   const animatedProps = useMark(reduceMotion, markDelay);
   return (
-    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none" style={style}>
       <Path
         d="M10.3 4.3a2 2 0 0 1 3.4 0l7.6 13.2a2 2 0 0 1-1.7 3H4.4a2 2 0 0 1-1.7-3Z"
         stroke={color}
@@ -119,9 +123,10 @@ interface GlyphProps {
   size: number;
   color: string;
   reduceMotion: boolean;
+  style?: StyleProp<ViewStyle>;
 }
 
-function SuccessGlyph({ size, color, reduceMotion }: GlyphProps) {
+function SuccessGlyph({ size, color, reduceMotion, style }: GlyphProps) {
   // 0 = undrawn, 1 = drawn; starts drawn under Reduce Motion.
   const draw = useSharedValue(reduceMotion ? 1 : 0);
 
@@ -142,7 +147,7 @@ function SuccessGlyph({ size, color, reduceMotion }: GlyphProps) {
   }));
 
   return (
-    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none" style={style}>
       <AnimatedPath
         d={CHECK_PATH}
         stroke={color}
@@ -157,7 +162,7 @@ function SuccessGlyph({ size, color, reduceMotion }: GlyphProps) {
   );
 }
 
-function ErrorGlyph({ size, color, reduceMotion, markDelay }: GlyphProps & { markDelay: number }) {
+function ErrorGlyph({ size, color, reduceMotion, markDelay, style }: GlyphProps & { markDelay: number }) {
   const mark = useSharedValue(reduceMotion ? 1 : 0);
 
   React.useEffect(() => {
@@ -176,7 +181,7 @@ function ErrorGlyph({ size, color, reduceMotion, markDelay }: GlyphProps & { mar
   const animatedProps = useAnimatedProps(() => ({ opacity: mark.value }));
 
   return (
-    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none" style={style}>
       <Circle cx="12" cy="12" r="9.2" stroke={color} strokeWidth={2.2} fill="none" />
       <AnimatedPath
         d="M12 7.6v5.2M12 16.1h.01"

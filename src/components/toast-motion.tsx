@@ -3,6 +3,7 @@ import { Platform } from 'react-native';
 import {
   Easing,
   cancelAnimation,
+  makeMutable,
   runOnJS,
   runOnUI,
   useAnimatedReaction,
@@ -40,6 +41,18 @@ const VERTICAL_THRESHOLD = 44;
 /** The Fabric opacity revert only affects Android; elsewhere the animated value stays. */
 const REVERTS_ANIMATED_OPACITY = Platform.OS === 'android';
 
+/**
+ * Bits of a toast's `flags`, one shared value for the state only the UI thread
+ * writes: the drag's axis (0 undecided, 1 sideways, 2 vertical), whether the
+ * drag is past the dismiss threshold, whether a swipe dismissed it, and
+ * whether it has been placed. Four shared values per toast were four objects
+ * both threads hold, for state that changes a few times in a toast's life.
+ */
+const AXIS = 3;
+const CROSSED = 4;
+const SWIPED = 8;
+const PLACED = 16;
+
 /** Natural heights of every toast of a Toaster, by id. Written on the UI thread only. */
 export type HeightsValue = SharedValue<Record<string, number>>;
 
@@ -57,6 +70,30 @@ export interface StackSlot {
  * reads its own entry on the UI thread.
  */
 export type SlotsValue = SharedValue<Record<string, StackSlot>>;
+
+/** The stack of a toast placed on its own. */
+export interface OwnStack {
+  heights: HeightsValue;
+  slots: SlotsValue;
+  expand: SharedValue<number>;
+}
+
+/**
+ * A stack of one, for a toast with no Toaster around it: it keeps its own
+ * heights and stays fanned out. Created only when `needed`, so a toast inside
+ * a Toaster (nearly all of them) holds three fewer shared values.
+ */
+export function useOwnStack(id: string, needed: boolean): OwnStack | null {
+  const ref = React.useRef<OwnStack | null>(null);
+  if (needed && ref.current === null) {
+    ref.current = {
+      heights: makeMutable<Record<string, number>>({}),
+      slots: makeMutable<Record<string, StackSlot>>({ [id]: { index: 0, ahead: [] } }),
+      expand: makeMutable(1),
+    };
+  }
+  return ref.current;
+}
 
 type Spring = MotionConfig['stackSpring'];
 
@@ -180,13 +217,10 @@ export function useToastMotion({
 }: ToastMotionInput) {
   const dragX = useSharedValue(0);
   const dragY = useSharedValue(0);
-  // Which axis the current drag locked to: 0 undecided, 1 sideways, 2 vertical.
-  const dragAxis = useSharedValue(0);
-  // 1 while the drag is past the dismiss threshold, for the haptic tick.
-  const crossed = useSharedValue(0);
-  // 1 once a swipe has dismissed the toast: it leaves with the drag, so the
-  // presence exit only fades.
-  const swiped = useSharedValue(0);
+  // AXIS, CROSSED, SWIPED and PLACED (see above). Written on the UI thread
+  // only, so no read-modify-write can race. A swiped toast leaves with the
+  // drag, so the presence exit only fades it.
+  const flags = useSharedValue(0);
   // 0 = off screen, 1 = settled. One clock for travel, scale and the content
   // fade, so enter and exit read as one motion rather than three.
   const presence = useSharedValue(0);
@@ -194,8 +228,8 @@ export function useToastMotion({
   // `isVisible`, for the UI thread: the placement reaction starts the enter,
   // and the transform picks its enter or exit travel from it.
   const live = useSharedValue(isVisible);
-  // Natural height, for the enter and exit travel.
-  const natural = useSharedValue(0);
+  // Its natural height, for the enter and exit travel, is its entry in
+  // `heights`: the record keeps it until the toast unmounts.
 
   // Where the stack puts this toast: `to` is the target and `from` where it
   // was when the target last changed, both holding [y collapsed, y fanned,
@@ -207,7 +241,6 @@ export function useToastMotion({
   const to = useSharedValue<number[]>(PLACE_NONE);
   // 0 at `from`, 1 at `to`: the one spring a retarget starts.
   const settle = useSharedValue(1);
-  const placed = useSharedValue(false);
 
   const inward = stackDirection(anchor);
   // Travel always points away from the stack's anchor: a top-anchored toast
@@ -228,6 +261,10 @@ export function useToastMotion({
   const [contentSettled, setContentSettled] = React.useState(false);
   // The same hand-back for a tucked toast's hidden content.
   const [tuckSettled, setTuckSettled] = React.useState(false);
+  // Whether handing the settled state to React changes anything. On Liquid
+  // Glass in a stack on iOS it does not (the wrapper never fades and the
+  // content style stays attached), and the render it cost was one per toast.
+  const settleMatters = !liquid || REVERTS_ANIMATED_OPACITY || !stacked;
 
   // The latest values the callbacks below read, so they can stay stable.
   const latest = React.useRef({ isVisible, motion });
@@ -242,9 +279,9 @@ export function useToastMotion({
   const enter = React.useCallback(() => {
     const m = latest.current.motion;
     presence.value = withTiming(1, { duration: m.enter, easing: m.enterEasing }, (finished) => {
-      if (finished) runOnJS(setContentSettled)(true);
+      if (finished && settleMatters) runOnJS(setContentSettled)(true);
     });
-  }, [presence]);
+  }, [presence, settleMatters]);
 
   // Writes this toast's natural height into the Toaster's record, on the UI
   // thread, with `modify` so two layouts in one tick cannot lose a write. The
@@ -255,7 +292,6 @@ export function useToastMotion({
       lastHeight.current = height;
       runOnUI((toastId: string, value: number) => {
         'worklet';
-        natural.value = value;
         heights.modify((record) => {
           'worklet';
           record[toastId] = value;
@@ -264,7 +300,7 @@ export function useToastMotion({
       })(id, height);
       measured.current = true;
     },
-    [id, heights, natural],
+    [id, heights],
   );
 
   // Drives `presence` from the store's `visible` flag, so the exit plays during
@@ -284,7 +320,10 @@ export function useToastMotion({
         cancelAnimation(dragY);
         dragX.value = 0;
         dragY.value = 0;
-        swiped.value = 0;
+        runOnUI(() => {
+          'worklet';
+          flags.value = flags.value & ~SWIPED;
+        })();
         flung.current = 0;
       }
       if (measured.current) enter();
@@ -295,7 +334,7 @@ export function useToastMotion({
         easing: motion.exitEasing,
       });
     }
-  }, [isVisible, motion, presence, live, dragX, dragY, swiped, enter]);
+  }, [isVisible, motion, presence, live, dragX, dragY, flags, enter]);
 
   // Placement. Reads this toast's slot and the Toaster's heights, so it runs
   // when either changes and no render is involved. A leaving toast (index -1)
@@ -310,7 +349,7 @@ export function useToastMotion({
       const record = heights.value;
       const own = record[id];
       if (own === undefined) return null;
-      if (!placed.value && !live.value) return null;
+      if ((flags.value & PLACED) === 0 && !live.value) return null;
       const index = slot.index;
       const ahead = slot.ahead;
       let aheadHeight = 0;
@@ -323,13 +362,13 @@ export function useToastMotion({
     (next) => {
       'worklet';
       if (next === null) return;
-      if (!placed.value) {
+      if ((flags.value & PLACED) === 0) {
         from.value = next;
         to.value = next;
         settle.value = 1;
-        placed.value = true;
+        flags.value = flags.value | PLACED;
         presence.value = withTiming(1, { duration: enterMs, easing: enterEasing }, (finished) => {
-          if (finished) runOnJS(setContentSettled)(true);
+          if (finished && settleMatters) runOnJS(setContentSettled)(true);
         });
         return;
       }
@@ -347,20 +386,26 @@ export function useToastMotion({
       settle.value = 0;
       settle.value = springTo(1, { duration: springDuration, dampingRatio: springRatio });
     },
-    [id, gap, peek, springDuration, springRatio, enterMs, enterEasing],
+    [id, gap, peek, springDuration, springRatio, enterMs, enterEasing, settleMatters],
   );
 
-  useAnimatedReaction(
-    () => {
-      'worklet';
-      return REVERTS_ANIMATED_OPACITY && placedAt(from.value, to.value, settle.value, TUCK) >= 1 && expand.value <= 0;
-    },
-    (settled, previous) => {
-      'worklet';
-      if (settled !== (previous ?? false)) runOnJS(setTuckSettled)(settled);
-    },
-    [],
-  );
+  // Only where Fabric reverts an animated opacity (Android), and only in a
+  // stack: elsewhere this mapper re-ran on every frame of every stack spring
+  // to compute `false`. Both conditions are fixed for the instance.
+  if (REVERTS_ANIMATED_OPACITY && stacked) {
+    // eslint-disable-next-line react-hooks/rules-of-hooks
+    useAnimatedReaction(
+      () => {
+        'worklet';
+        return placedAt(from.value, to.value, settle.value, TUCK) >= 1 && expand.value <= 0;
+      },
+      (settled, previous) => {
+        'worklet';
+        if (settled !== (previous ?? false)) runOnJS(setTuckSettled)(settled);
+      },
+      [],
+    );
+  }
 
   // Presence fades the whole toast here, except on Liquid Glass: this view is
   // an ancestor of the material, and a Liquid Glass view stops rendering at all
@@ -380,17 +425,18 @@ export function useToastMotion({
     const surfaceH = surfaceHeight(f, g, k, e);
     const p = presence.value;
     // A swiped toast is carried off by the drag: presence only fades it.
-    const away = swiped.value === 1;
+    const away = (flags.value & SWIPED) !== 0;
     // Enter and exit travel differently on purpose (see MotionConfig).
     const entering = live.value;
     const travel = away ? 0 : entering ? enterTranslate : exitTranslate;
     const scaleFrom = away ? 1 : entering ? enterScale : exitScale;
     const place = inward * (y + scaleFarEdgeShift(surfaceH, stackScale));
-    const centre = centred ? -natural.value / 2 : 0;
+    const natural = heights.value[id] ?? 0;
+    const centre = centred ? -natural / 2 : 0;
 
     const transform = [
       { translateX: dragX.value },
-      { translateY: place + centre + direction * natural.value * travel * (1 - p) + dragY.value },
+      { translateY: place + centre + direction * natural * travel * (1 - p) + dragY.value },
       // Scaled about the anchored edge; see `scaleFarEdgeShift`.
       { scale: (scaleFrom + (1 - scaleFrom) * p) * stackScale * press.value },
     ];
@@ -483,8 +529,7 @@ export function useToastMotion({
         .activeOffsetX(Platform.OS === 'android' ? [-ANDROID_SLOP, ANDROID_SLOP] : [-12, 12])
         .activeOffsetY(Platform.OS === 'android' ? [-ANDROID_SLOP, ANDROID_SLOP] : [-12, 12])
         .onStart(() => {
-          dragAxis.value = 0;
-          crossed.value = 0;
+          flags.value = flags.value & ~(AXIS | CROSSED);
         })
         .onUpdate((event) => {
           // The drag locks to whichever axis it starts along, so a sideways
@@ -493,14 +538,16 @@ export function useToastMotion({
           // update can arrive with no movement on either axis, and 0 >= 0
           // locked every drag sideways, so a vertical swipe was judged as a
           // horizontal one of 0 (found with an on-device gesture log).
-          if (dragAxis.value === 0) {
+          let axis = flags.value & AXIS;
+          if (axis === 0) {
             const ax = Math.abs(event.translationX ?? 0);
             const ay = Math.abs(event.translationY ?? 0);
             if (Math.max(ax, ay) < 2) return;
-            dragAxis.value = ax >= ay ? 1 : 2;
+            axis = ax >= ay ? 1 : 2;
+            flags.value = (flags.value & ~AXIS) | axis;
           }
           let over = false;
-          if (dragAxis.value === 1) {
+          if (axis === 1) {
             dragX.value = resistUnless(event.translationX, allowRight, allowLeft);
             over = (event.translationX >= 0 ? allowRight : allowLeft) && Math.abs(event.translationX) > panThreshold;
           } else {
@@ -509,8 +556,8 @@ export function useToastMotion({
           }
           // A tick as the drag passes the point where letting go dismisses,
           // and again if it comes back under.
-          if (hasTick && over !== (crossed.value === 1)) {
-            crossed.value = over ? 1 : 0;
+          if (hasTick && over !== ((flags.value & CROSSED) !== 0)) {
+            flags.value = over ? flags.value | CROSSED : flags.value & ~CROSSED;
             runOnJS(onThreshold!)();
           }
         })
@@ -519,11 +566,12 @@ export function useToastMotion({
           // between, so no axis was ever chosen; a device probe saw a 55dp
           // flick up snap back as a sideways drag of 0. Choose it from the
           // release instead.
-          if (dragAxis.value === 0) {
-            dragAxis.value = Math.abs(event.translationX ?? 0) >= Math.abs(event.translationY ?? 0) ? 1 : 2;
+          let axis = flags.value & AXIS;
+          if (axis === 0) {
+            axis = Math.abs(event.translationX ?? 0) >= Math.abs(event.translationY ?? 0) ? 1 : 2;
           }
-          crossed.value = 0;
-          if (dragAxis.value === 2) {
+          flags.value = (flags.value & ~(AXIS | CROSSED)) | axis;
+          if (axis === 2) {
             // A toast is short, so the vertical distance is shorter too: about
             // two thirds of its own height, or a flick in an allowed direction.
             const travel = resistUnless(event.translationY, allowDown, allowUp);
@@ -534,8 +582,8 @@ export function useToastMotion({
             const fastEnough = allowed && event.velocityY * sign > 600;
             if (farEnough || fastEnough) {
               const speed = Math.min(Math.abs(event.velocityY) / 1800, 1);
-              swiped.value = 1;
-              dragY.value = withTiming(travel + sign * (natural.value + 160), {
+              flags.value = flags.value | SWIPED;
+              dragY.value = withTiming(travel + sign * ((heights.value[id] ?? 0) + 160), {
                 duration: exitMs * (1 - 0.25 * speed),
                 easing: exitEasing,
               });
@@ -564,7 +612,7 @@ export function useToastMotion({
             // timing: assigned directly, the 500px jump would happen in a
             // single frame and the toast would teleport instead of leaving.
             const speed = Math.min(Math.abs(event.velocityX) / 1800, 1);
-            swiped.value = 1;
+            flags.value = flags.value | SWIPED;
             dragX.value = withTiming(travel + (sign || 1) * 500, {
               duration: exitMs * (1 - 0.25 * speed),
               easing: exitEasing,
@@ -591,10 +639,9 @@ export function useToastMotion({
       onThreshold,
       dragX,
       dragY,
-      dragAxis,
-      crossed,
-      swiped,
-      natural,
+      flags,
+      heights,
+      id,
       exitMs,
       exitEasing,
       swipeAway,
