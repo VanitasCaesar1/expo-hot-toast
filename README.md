@@ -75,9 +75,10 @@ await toast.promise(upload(photo), {
 - **Liquid Glass on iOS 26**, through `expo-glass-effect`. Older iOS, Android
   and Reduce Transparency get an opaque surface; nothing imitates glass. The
   web gets frosted glass, a CSS backdrop blur.
-- **A queue, not a pile.** Three toasts per position, first come, first shown;
-  the rest wait their turn and get their full time once they show. Errors go
-  first.
+- **A queue, not a pile.** Three toasts per position, newest in front. On a
+  phone an older toast pushed off leaves; a loading toast, or one with an
+  action, waits and comes back with its full time. On the web every toast
+  waits its turn. Errors go first.
 - **Gestures.** Swipe to dismiss; press and hold to pause every timer.
 - **Actions, a close button and deduplication**, so Undo works and twenty
   identical calls show one toast.

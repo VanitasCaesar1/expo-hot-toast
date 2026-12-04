@@ -51,3 +51,8 @@ export function triggerToastHaptic(type: ToastType, haptic: ToastHaptic | undefi
   }
   void Haptics.impactAsync(IMPACTS[haptic]!).catch(ignore);
 }
+
+/** The light tick of a selection changing, for a drag crossing its dismiss threshold. */
+export function triggerSelectionHaptic(): void {
+  void Haptics.selectionAsync().catch(() => {});
+}

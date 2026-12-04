@@ -11,9 +11,7 @@ Initial release.
 ### Added
 
 - **Liquid Glass on iOS 26+** through `expo-glass-effect`, wrapping the genuine
-  `UIGlassEffect` / `UIGlassContainerEffect`. Each toast is its own `GlassView`,
-  and a stack shares one `GlassContainer`, so neighbours blend when they come
-  within `containerSpacing` of each other.
+  `UIGlassEffect`. Each toast is its own `GlassView`.
 - **Three-rung fallback**: real `UIGlassEffect`; opaque tinted surface on
   iOS < 26 or when `UIDesignRequiresCompatibility=YES`; opaque surface when
   Reduce Transparency is enabled. The availability check alone is insufficient —
@@ -27,9 +25,27 @@ Initial release.
   it.
 - **`richColors`**: success and error toasts take an outcome palette (fill,
   border, text, and a glass tint), themeable under `theme.rich`.
-- **`<Toaster stacked>`**: toasts collapse into a deck behind the newest and fan
-  out while pressed. Stays expanded under a screen reader and with
-  `reverseOrder`.
+- **A stack by default.** Toasts collapse into a deck behind the newest one; the
+  toasts behind take the front toast's size and their text fades. A tap fans
+  the deck out (it does not also press or dismiss the toast) and it folds back
+  2.5 s after the last touch. `stacked={false}` gives a list. A screen reader
+  always gets the list.
+- **Newest in front.** In a burst the newest toasts show; an older short-lived
+  toast pushed past `visibleToasts` is dismissed with reason `'overflow'`, while
+  loading, persistent and action toasts wait and come back. Material shows one
+  snackbar at a time. `overflow="queue"` makes every toast wait its turn instead;
+  it is the default on the web, `'dismiss'` on iOS and Android.
+- **One placement per toast, on the UI thread.** Toasts are positioned
+  absolutely from measured heights; no flex reflow and no layout animations. A
+  dismissed toast leaves from where it is while the others close the gap at
+  once, and a toast appears only once it has been measured.
+- **Motion that follows the platform**: toasts arrive from their edge at 0.96
+  scale and leave in about 70% of the time on an accelerating curve; stack
+  shifts and fan-out use a spring without bounce; a pressed toast sinks to 0.97;
+  a swipe carries the toast off without a scale-down, with a haptic tick at the
+  dismiss threshold. react-hot-toast's exact motion is `animation="hot"`.
+- **`npm run bench`**: a benchmark of the Toaster's work per scenario, with a
+  baseline.
 - **Swipe toward the edge to dismiss**, as well as sideways.
 - **`haptics`** on the Toaster and per toast, to turn the success and error
   haptics off.
@@ -85,12 +101,14 @@ Initial release.
 - **Surfaces fade with their content** everywhere but Liquid Glass, which
   cannot fade and dematerializes instead. Before, the text left first and an
   empty frosted or opaque pill shrank away for the rest of the exit.
-- **A queue, first come, first shown**: `visibleToasts` (default 3) per
-  position. The rest wait their turn with their timers unarmed and move up in
-  the order they arrived; errors and `important` toasts go ahead. Banners, the
-  HUD and the island have places of their own. Nothing is evicted until `visibleToasts + maxPending` is
-  exceeded, and even then the victim plays its exit and reports
-  `dismissReason: 'overflow'`.
+- **A queue**: `visibleToasts` (default 3) per position. Toasts that wait (a
+  loading toast, one with an action, or one that never times out) do so with
+  their timers unarmed; errors and `important` toasts go ahead. Banners, the
+  HUD and the island have places of their own. Whether a toast times out
+  counts the Toaster's `toastOptions` durations, so a plain `toast('Saved')`
+  pushed off screen leaves as overflow rather than coming back later. Past
+  `visibleToasts + maxPending`, `dropPolicy` picks a waiting toast to drop,
+  which plays its exit and reports `dismissReason: 'overflow'`.
 - **Timing that respects the reader.** Deadline is
   `duration + pauseDuration + stagger - enter`, measured from when a toast became
   *visible* rather than created, so a queued toast that waited longer than its

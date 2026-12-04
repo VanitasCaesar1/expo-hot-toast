@@ -24,7 +24,6 @@ function makeToast(overrides: Partial<Toast> = {}): Toast {
     pauseDuration: 0,
     // Derived by the queue rather than by the bar, but still required on the type.
     resolvedPosition: 'top-center',
-    depth: 0,
     createdAt: 0,
     visible: true,
     dismissed: false,
@@ -145,6 +144,16 @@ describe('ToastBar — icons', () => {
 
     expect(screen.getByText('no icon')).toBeTruthy();
     expect(getSvgNodes('Svg')).toHaveLength(0);
+  });
+
+  it('draws no outcome glyph when the theme turns status glyphs off, but keeps its own icon and the spinner', () => {
+    const theme = { ...defaultTheme, statusGlyphs: false };
+    const bar = renderBar({ type: 'success', message: 'Saved' }, { theme });
+    expect(getSvgNodes('Svg')).toHaveLength(0);
+    bar.unmount();
+
+    renderBar({ type: 'success', message: 'Starred', icon: <Text>star</Text> }, { theme });
+    expect(screen.getByText('star')).toBeTruthy();
   });
 
   it('draws no icon at all for blank', () => {
@@ -429,14 +438,13 @@ describe('ToastBar — theming', () => {
     expect(surface.backgroundColor).toBe(defaultTheme.fallbackBackground);
   });
 
-  it('fades the opaque surface with the content, so no empty pill outlives the text', () => {
+  it('fades the opaque toast as a whole on its wrapper, so no empty pill outlives the text', () => {
     const { toJSON } = renderBar({});
-    const wrap = findSurfaceWrap(toJSON(), defaultTheme.radius);
-    const fade = wrap?.children?.[0] as { props: Record<string, any> } | undefined;
+    const root = toJSON() as unknown as { props: Record<string, any> };
     // The enter has not finished in tests, so the fade is still applied, at
     // its first frame.
-    expect(flatten(fade?.props.style).opacity).toBe(0);
-    expect(fade?.props.pointerEvents).toBe('none');
+    expect(flatten(root.props.style).opacity).toBe(0);
+    expect(flatten(root.props.style).transform).toBeDefined();
   });
 });
 

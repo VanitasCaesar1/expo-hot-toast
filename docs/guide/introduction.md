@@ -48,7 +48,8 @@ differences.
 
 Beyond that API, it adds what a phone needs:
 
-- **A queue.** Three toasts show per position; the rest wait their turn.
+- **A queue.** Three toasts show per position, newest in front. On a phone,
+  older plain toasts pushed off leave; on the web they wait their turn.
 - **Gestures.** Flick a toast away like a notification; press and hold to
   pause every timer.
 - **A collapsed stack**, if you want one: older toasts tuck behind the newest

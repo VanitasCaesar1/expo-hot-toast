@@ -262,29 +262,19 @@ describe('GlassSurface — the opaque rungs', () => {
 });
 
 describe('Toaster — the glass stack', () => {
-  it('puts the whole stack in one GlassContainer, so the toasts can merge', () => {
-    const GUTTER = 12;
-
+  it('gives every toast its own GlassView and no GlassContainer', () => {
+    // Tucked toasts overlap, and glass in one container merges into a blob, so
+    // each toast is its own material in a stack and in a list.
     withGlass({}, ({ Toaster, toast }) => {
-      render(<Toaster gutter={GUTTER} />);
+      render(<Toaster gap={12} />);
       act(() => {
         toast('first');
         toast('second');
       });
     });
 
-    // UIKit only merges glass views that share a container. One container per
-    // toast — the previous structure — merged nothing.
-    const containers = screen.getAllByTestId('glass-container');
-    expect(containers).toHaveLength(1);
+    expect(screen.queryByTestId('glass-container')).toBeNull();
     expect(screen.getAllByTestId('glass-view')).toHaveLength(2);
-    // Both glass views sit inside the one container. `findAll` also matches the
-    // composite wrapper of each, so count distinct host views by their text.
-    expect(containers[0]!.findByProps({ children: 'first' })).toBeTruthy();
-    expect(containers[0]!.findByProps({ children: 'second' })).toBeTruthy();
-
-    // The merge distance follows the stack gap.
-    expect(containers[0]!.props.spacing).toBe(GUTTER);
   });
 
   it('never fades Liquid Glass: no view above the glass carries an opacity', () => {
@@ -333,9 +323,9 @@ describe('Toaster — the glass stack', () => {
     expect(screen.queryByTestId('glass-container')).toBeNull();
   });
 
-  it('drops the GlassContainer when containerize is false, keeping the GlassView', () => {
+  it('has no GlassContainer whatever the glass config says', () => {
     withGlass({}, ({ Toaster, toast }) => {
-      render(<Toaster glass={{ containerize: false }} />);
+      render(<Toaster glass={{ style: 'clear' }} />);
       act(() => {
         toast('unmerged');
       });
@@ -359,11 +349,11 @@ describe('Toaster — the glass stack', () => {
       });
     });
 
-    expect(screen.getByText('opaque sibling')).toBeTruthy();
+    // The older toast is tucked behind the newer, so its text is hidden from
+    // accessibility queries.
+    expect(screen.getByText('opaque sibling', { includeHiddenElements: true })).toBeTruthy();
     expect(screen.getByText('glass sibling')).toBeTruthy();
 
-    // The opting-out toast leaves the container with the rest of the stack.
-    expect(screen.getAllByTestId('glass-container')).toHaveLength(1);
     expect(screen.getAllByTestId('glass-view')).toHaveLength(1);
 
     const painted = backgroundColorsIn(screen.toJSON()).filter(

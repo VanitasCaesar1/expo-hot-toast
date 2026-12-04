@@ -47,9 +47,14 @@ appId: dev.expohottoast.example
 - tapOn:
     text: ".*Storage almost full.*"
     waitToSettleTimeoutMs: 300
-- tapOn:
-    text: ".*A new version is ready.*"
-    waitToSettleTimeoutMs: 300
+# iOS shows both. On Android the warning snackbar replaced the info one.
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - tapOn:
+          text: ".*A new version is ready.*"
+          waitToSettleTimeoutMs: 300
 - extendedWaitUntil:
     notVisible: ".*A new version is ready.*"
     timeout: 5000

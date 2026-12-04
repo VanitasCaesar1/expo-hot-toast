@@ -10,7 +10,7 @@ order: 5
 | Type | Default |
 |---|---|
 | `toast()`, `toast.error()`, `toast.custom()` | 4000 ms |
-| `toast.success()` | 2000 ms |
+| `toast.success()` | 4000 ms |
 | `toast.loading()` | until it is updated or dismissed |
 
 Set `duration` to a number of milliseconds, or to a preset:
@@ -55,11 +55,19 @@ news.
 
 ## The visible limit
 
-Three toasts show per position, first come, first shown. Fire five at once and
-the first three show while the other two wait their turn, then move up in the
-order you fired them as the first ones leave. Apart from making way for an
-error (below), a toast never leaves the screen to come back later. The newest
-toast showing is drawn at the front, nearest the edge.
+Three toasts show per position, the newest in front. A fourth pushes the
+oldest out. On iOS and Android a short-lived toast leaves with the reason
+`'overflow'` and does not come back; a loading toast, one with an action, or
+one that never times out waits with its timer paused and returns, with its full
+time, when there is room. On the web every toast waits like that.
+
+`overflow` sets this per Toaster: `'dismiss'` (the default on iOS and Android)
+or `'queue'` (the default on the web).
+
+```tsx
+<Toaster overflow="queue" />   // every pushed-out toast waits its turn
+<Toaster overflow="dismiss" /> // plain ones leave; loading and Undo wait
+```
 
 A dismissed toast gives up its place as soon as it starts to leave, so the next
 one moves up while it plays its exit. A HUD, a banner and the island are drawn
@@ -67,8 +75,11 @@ elsewhere and have places of their own, so a burst of toasts never pushes an
 offline banner off the screen.
 
 Errors, and toasts with `important: true`, don't wait. They show at once, and
-the toast that arrived last among those showing goes back to wait for them: it
-plays its exit, waits with its timer paused, and returns with its full time.
+the toast that arrived last among those showing makes way: if it is short-lived
+and `overflow` is `'dismiss'`, it is dismissed with the reason `'overflow'`;
+otherwise it plays its exit, waits with its timer paused, and returns with its
+full time, as a loading toast, one with an action, or one that never times out
+always does.
 
 ```tsx
 toast.error('Payment failed');                   // goes ahead of the queue

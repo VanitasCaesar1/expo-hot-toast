@@ -246,7 +246,7 @@ export type ToastClassNames = Partial<Record<ToastSlot, string>>;
 export interface IconTheme {
   /**
    * Stroke colour of the built-in glyph, and the colour of the loading
-   * spinner. Falls back to the per-type accent (TOAST_ICON_ACCENTS), and the
+   * spinner. Falls back to the theme's `accents`, and the
    * spinner to the theme text colour.
    */
   primary: string;
@@ -297,18 +297,16 @@ export interface Toast extends Omit<ToastOptions, 'duration' | 'id' | 'icon'> {
   duration?: number;
   /** Original symbolic request, kept for the settings/Toaster layers. */
   durationPreset?: DurationPreset;
-  /** Accumulated milliseconds spent paused. Timers re-derive from this. */
+  /** Always 0. Pause credit lives in `ToasterState.pauseCredit`, keyed by id. */
   pauseDuration: number;
   /** Effective position once the Toaster default has been applied. */
   resolvedPosition: ToastPosition;
-  /** Index within its position stack, front of the stack being 0. */
-  depth: number;
   createdAt: number;
   /** How many identical calls (by `dedupeKey`) this toast stands for. */
   count?: number;
   /** When a repeat by `dedupeKey` last started this toast's time over. */
   restartedAt?: number;
-  /** Its `pauseDuration` then; pauses before the restart no longer count. */
+  /** Its pause credit then; pauses before the restart no longer count. */
   pauseAtRestart?: number;
 
   visible: boolean;
@@ -346,13 +344,13 @@ export type DismissReason =
 /* ------------------------------------------------------------------ */
 
 export interface MotionConfig {
-  /** Sibling push when the queue reflows. rht: 230ms. */
+  /** Settle time for a stack shift, in ms. Also used where a plain timing is needed. */
   queueShift: number;
-  /** Enter duration. rht: 350ms. */
+  /** Enter duration. */
   enter: number;
-  /** Exit duration. rht: 400ms. */
+  /** Exit duration. About 70% of the enter: leaving is quicker than arriving. */
   exit: number;
-  /** Icon pop. rht: 300ms with a 120ms delay. */
+  /** Icon scale-in, on the content's clock. */
   iconPop: number;
   iconPopDelay: number;
   /**
@@ -371,15 +369,24 @@ export interface MotionConfig {
    * factory and `Easing.linear` returns a plain function; the union is real.
    */
   enterEasing: NonNullable<WithTimingConfig['easing']>;
-  /** Deliberately different from enter: exits decelerate away, they don't bounce. */
+  /** Exits accelerate away. */
   exitEasing: NonNullable<WithTimingConfig['easing']>;
   iconEasing: NonNullable<WithTimingConfig['easing']>;
-  /** Enter travel as a fraction of the toast's own height. rht: 0.2. */
+  /** Enter travel from the toast's edge, as a fraction of its own height. */
   enterTranslate: number;
-  /** Exit travel. rht: 0.15 — shallower than enter, on purpose. */
+  /** Exit travel back toward the edge. */
   exitTranslate: number;
   enterScale: number;
   exitScale: number;
+  /**
+   * Stack shifts and fan-out: a spring that keeps its speed when retargeted.
+   * `duration` is how long it takes to look settled; `dampingRatio` 1 means no bounce.
+   */
+  stackSpring: { duration: number; dampingRatio: number };
+  /** Scale a pressed toast sinks to. */
+  pressScale: number;
+  /** How long the press takes to sink, in ms. */
+  pressIn: number;
 }
 
 export interface GlassConfig {
@@ -387,14 +394,6 @@ export interface GlassConfig {
   tintColor?: string;
   /** Sets UIGlassEffect.isInteractive. Only for tappable toasts. */
   interactive?: boolean;
-  /**
-   * Put each stack in one GlassContainer (UIGlassContainerEffect), so
-   * neighbouring toasts blend when they come within `containerSpacing`.
-   * Read from the `<Toaster glass>` setting. Default true.
-   */
-  containerize?: boolean;
-  /** GlassContainer spacing in px. Defaults to the Toaster `gap`. */
-  containerSpacing?: number;
 }
 
 /**
@@ -481,11 +480,26 @@ export interface ToastTheme {
   closeButtonBackground: string;
   gap: number;
   iconSize: number;
+  /**
+   * Whether success, error, info and warning toasts draw their status glyph.
+   * The loading spinner is always drawn. A toast's own `icon` is unaffected.
+   */
+  statusGlyphs: boolean;
+  /** Glyph colours by outcome. Each must reach 3:1 against the surface it sits on. */
+  accents: IconAccents;
   actionColor: string;
   actionPaddingHorizontal: number;
   /** Outcome colours for toasts with `richColors`. */
   rich: RichPalette;
   motion: MotionConfig;
+}
+
+/** Status glyph colours: one per outcome that has a glyph. */
+export interface IconAccents {
+  success: string;
+  error: string;
+  info: string;
+  warning: string;
 }
 
 /** One outcome's colours under `richColors`. */
@@ -506,8 +520,9 @@ export interface RichPalette {
   warning: RichColors;
 }
 
-export interface ToastThemeOverride extends Partial<Omit<ToastTheme, 'motion' | 'rich'>> {
+export interface ToastThemeOverride extends Partial<Omit<ToastTheme, 'motion' | 'rich' | 'accents'>> {
   motion?: Partial<MotionConfig>;
+  accents?: Partial<IconAccents>;
   rich?: { [K in keyof RichPalette]?: Partial<RichColors> };
 }
 

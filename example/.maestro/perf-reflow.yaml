@@ -1,0 +1,45 @@
+# Like-for-like device comparison (perf.tsx "reflow"): the same three toasts,
+# two dismissals and one arrival, in the stack and then in the list. Runs on
+# builds of any engine, so scripts can compare before and after bundles.
+appId: dev.expohottoast.example
+---
+- launchApp:
+    clearState: true
+- runFlow:
+    when:
+      visible: ".*isn't responding.*"
+    commands:
+      - tapOn: "Wait"
+- extendedWaitUntil:
+    visible:
+      id: "perf-clear"
+    timeout: 120000
+- waitForAnimationToEnd:
+    timeout: 3000
+- assertVisible: "mode: stacked"
+
+- tapOn:
+    id: "perf-clear"
+    waitToSettleTimeoutMs: 300
+- tapOn:
+    id: "perf-reflow"
+    waitToSettleTimeoutMs: 100
+- extendedWaitUntil:
+    visible: "reflow: done"
+    timeout: 30000
+- takeScreenshot: reflow-stacked
+
+- tapOn:
+    id: "perf-clear"
+    waitToSettleTimeoutMs: 300
+- tapOn:
+    id: "perf-mode"
+    waitToSettleTimeoutMs: 300
+- assertVisible: "mode: list"
+- tapOn:
+    id: "perf-reflow"
+    waitToSettleTimeoutMs: 100
+- extendedWaitUntil:
+    visible: "reflow: done"
+    timeout: 30000
+- takeScreenshot: reflow-list

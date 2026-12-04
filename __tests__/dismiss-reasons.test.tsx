@@ -46,6 +46,7 @@ describe('dismiss reasons', () => {
   const empty: ToasterState = {
     toasts: [],
     pausedAt: undefined,
+    pauseCredit: {},
     settings: { visibleToasts: 3, maxPending: 10, dropPolicy: 'oldest' },
   };
 
@@ -57,7 +58,6 @@ describe('dismiss reasons', () => {
     // Normally derived by the queue: the anchor the toast resolved to, and its
     // place in that anchor's stack.
     resolvedPosition: 'top-center',
-    depth: 0,
     createdAt: Date.now(),
     visible: true,
     dismissed: false,
@@ -106,16 +106,17 @@ describe('dismiss reasons', () => {
 
   it('marks a toast pushed out by the buffer as overflow, not programmatic', () => {
     // Capacity is visibleToasts + maxPending, so the third toast is the first one
-    // the drop policy has any say about.
+    // the drop policy has any say about. These never time out, so a toast pushed
+    // off screen waits in the buffer instead of leaving as overflow at once.
     let state: ToasterState = {
       ...empty,
       settings: { ...empty.settings, visibleToasts: 1, maxPending: 1 },
     };
-    state = reducer(state, { type: ActionType.ADD_TOAST, toast: make('a') });
-    state = reducer(state, { type: ActionType.ADD_TOAST, toast: make('b') });
+    state = reducer(state, { type: ActionType.ADD_TOAST, toast: { ...make('a'), duration: Infinity } });
+    state = reducer(state, { type: ActionType.ADD_TOAST, toast: { ...make('b'), duration: Infinity } });
     expect(state.toasts.every((t) => !t.dismissed)).toBe(true);
 
-    state = reducer(state, { type: ActionType.ADD_TOAST, toast: make('c') });
+    state = reducer(state, { type: ActionType.ADD_TOAST, toast: { ...make('c'), duration: Infinity } });
 
     // The default policy, 'oldest', sacrifices 'a', the first to arrive, which
     // has been on screen. It stays in the array so its exit can still play.
@@ -131,9 +132,9 @@ describe('dismiss reasons', () => {
       ...empty,
       settings: { ...empty.settings, visibleToasts: 1, maxPending: 2 },
     };
-    state = reducer(state, { type: ActionType.ADD_TOAST, toast: make('a') });
-    state = reducer(state, { type: ActionType.ADD_TOAST, toast: make('b') });
-    state = reducer(state, { type: ActionType.ADD_TOAST, toast: make('c') });
+    state = reducer(state, { type: ActionType.ADD_TOAST, toast: { ...make('a'), duration: Infinity } });
+    state = reducer(state, { type: ActionType.ADD_TOAST, toast: { ...make('b'), duration: Infinity } });
+    state = reducer(state, { type: ActionType.ADD_TOAST, toast: { ...make('c'), duration: Infinity } });
 
     // One visible, two queued, nothing dropped: the cap is soft.
     expect(state.toasts.every((t) => t.visible && !t.dismissed)).toBe(true);

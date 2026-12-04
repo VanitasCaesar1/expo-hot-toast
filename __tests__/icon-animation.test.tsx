@@ -1,6 +1,8 @@
 import { act, render, screen, cleanup } from '@testing-library/react-native';
 import { afterEach, describe, expect, it, jest } from '@jest/globals';
+import { Pressable } from 'react-native';
 import * as Reanimated from 'react-native-reanimated';
+import { stub } from './reanimated-stub';
 import { ToastIcon, CHECK_PATH_LENGTH } from '../src/components/icons';
 import { ToastBar } from '../src/components/toast-bar';
 import type { ToastBarProps } from '../src/components/toast-bar';
@@ -42,7 +44,6 @@ const makeToast = (overrides: Partial<Toast> = {}): Toast => ({
   message: 'hello',
   pauseDuration: 0,
   resolvedPosition: 'top-center',
-  depth: 0,
   createdAt: 0,
   visible: true,
   dismissed: false,
@@ -146,81 +147,75 @@ describe('error mark', () => {
   });
 });
 
-describe('ToastBar icon pop', () => {
+/** Reports the bar's first layout, which is what lets a toast enter. */
+function layout(height = 56) {
+  const bars = (screen as unknown as { UNSAFE_getAllByType: (type: unknown) => Array<{ props: Record<string, any> }> })
+    .UNSAFE_getAllByType(Pressable);
+  act(() => {
+    bars[0]!.props.onLayout({ nativeEvent: { layout: { height } } });
+  });
+}
+
+describe('ToastBar icon', () => {
   const popTheme = mergeTheme(defaultTheme, {
     motion: { iconPop: 777, iconPopDelay: 333, iconEasing: ((t: number) => t * t) as never },
   });
 
-  /** The pop is the only animation delayed by `iconPopDelay` (333 here). */
+  /** A type change's pop is the only animation delayed by `iconPopDelay` (333 here). */
   const popStarts = (spies: ReturnType<typeof spyTimings>) =>
     spies.delay.mock.calls.filter((call) => call[0] === 333);
+  const iconWrapper = () => hosts('View').find((node) => flattened(node.props.style).marginRight === 7)!;
 
-  it('pops after iconPopDelay, over iconPop, with iconEasing', () => {
+  it('rides the content: no transform or opacity of its own, no delayed pop', () => {
     const spies = spyTimings();
-    render(<Bar toast={makeToast()} theme={popTheme} />);
-
-    expect(popStarts(spies)).toHaveLength(1);
-    const pop = spies.timing.mock.calls.find((call) => (call[1] as any)?.duration === 777)!;
-    expect(pop[0]).toBe(1);
-    expect((pop[1] as any).easing).toBe(popTheme.motion.iconEasing);
-  });
-
-  it('starts the icon small and transparent, then scales 0.6 to 1', () => {
     render(<Bar toast={makeToast({ iconStyle: { marginRight: 7 } })} theme={popTheme} />);
 
-    const wrapper = hosts('View').find((node) => flattened(node.props.style).marginRight === 7)!;
-    expect(flattened(wrapper.props.style).opacity).toBe(0);
-    expect(flattened(wrapper.props.style).transform).toEqual([{ scale: 0.6 }]);
+    const style = flattened(iconWrapper().props.style);
+    expect(style.opacity).toBeUndefined();
+    expect(style.transform).toBeUndefined();
+    expect(popStarts(spies)).toHaveLength(0);
   });
 
-  it('pops again when the type changes in place, as in toast.promise', () => {
+  it('starts nothing of its own on a type change in place, as in toast.promise', () => {
     const spies = spyTimings();
     const { rerender } = render(<Bar toast={makeToast({ type: 'loading' })} theme={popTheme} />);
-    expect(popStarts(spies)).toHaveLength(1);
-
+    layout();
     rerender(<Bar toast={makeToast({ type: 'success' })} theme={popTheme} />);
-    expect(popStarts(spies)).toHaveLength(2);
+
+    expect(popStarts(spies)).toHaveLength(0);
+    expect(spies.timing.mock.calls.some((call) => (call[1] as any)?.duration === 777)).toBe(false);
   });
 
-  it('does not pop again for a re-render that changes nothing about the icon', () => {
+  it('does not pop for a re-render that changes nothing about the icon', () => {
     const spies = spyTimings();
     const { rerender } = render(<Bar toast={makeToast()} theme={popTheme} />);
     rerender(<Bar toast={makeToast({ message: 'new words' })} theme={{ ...popTheme }} />);
 
-    expect(popStarts(spies)).toHaveLength(1);
+    expect(popStarts(spies)).toHaveLength(0);
   });
 
-  it('does not pop on the way out', () => {
-    const spies = spyTimings();
-    const { rerender } = render(<Bar toast={makeToast()} theme={popTheme} />);
-    rerender(<Bar toast={makeToast({ visible: false, dismissed: true })} theme={popTheme} />);
-
-    expect(popStarts(spies)).toHaveLength(1);
-  });
-
-  it('pops again if the toast is revived', () => {
+  it('does not pop on the way out, or when the toast is revived', () => {
     const spies = spyTimings();
     const { rerender } = render(<Bar toast={makeToast()} theme={popTheme} />);
     rerender(<Bar toast={makeToast({ visible: false, dismissed: true })} theme={popTheme} />);
     rerender(<Bar toast={makeToast()} theme={popTheme} />);
 
-    expect(popStarts(spies)).toHaveLength(2);
+    expect(popStarts(spies)).toHaveLength(0);
   });
 
-  it('shows the icon in its final state, with no pop, under Reduce Motion', () => {
+  it('does not pop a type change that happens while the toast is leaving', () => {
     const spies = spyTimings();
-    render(
-      <Bar
-        toast={makeToast({ iconStyle: { marginRight: 7 } })}
-        theme={popTheme}
-        reduceMotion
-      />,
-    );
+    const { rerender } = render(<Bar toast={makeToast({ type: 'loading' })} theme={popTheme} />);
+    rerender(<Bar toast={makeToast({ type: 'success', visible: false, dismissed: true })} theme={popTheme} />);
 
-    // Final state: no pop style at all, so nothing is scaled or faded.
-    const wrapper = hosts('View').find((node) => flattened(node.props.style).marginRight === 7)!;
-    expect(flattened(wrapper.props.style).opacity ?? 1).toBe(1);
-    expect(flattened(wrapper.props.style).transform ?? [{ scale: 1 }]).toEqual([{ scale: 1 }]);
+    expect(popStarts(spies)).toHaveLength(0);
+  });
+
+  it('does not pop a type change under Reduce Motion', () => {
+    const spies = spyTimings();
+    const { rerender } = render(<Bar toast={makeToast({ type: 'loading' })} theme={popTheme} reduceMotion />);
+    rerender(<Bar toast={makeToast({ type: 'success' })} theme={popTheme} reduceMotion />);
+
     expect(popStarts(spies)).toHaveLength(0);
     // And the glyph inside draws no animation either.
     expect(hosts('Path')[0]!.props.animatedProps.strokeDashoffset).toBe(0);
@@ -229,62 +224,62 @@ describe('ToastBar icon pop', () => {
 });
 
 /*
- * Once an animation finishes, the bar stops passing its animated style, so the
- * view's own props carry the settled state. On Android (Reanimated 4.5, Fabric)
- * a later commit could otherwise restore the style's first value, opacity 0: a
- * promise toast that loaded for a few seconds resolved to an empty pill.
+ * A toast waits, invisible, for its first height before it enters; once the
+ * enter finishes the bar stops passing its animated style, so the view's own
+ * props carry the settled state. On Android (Reanimated 4.5, Fabric) a later
+ * commit could otherwise restore the style's first value, opacity 0: a promise
+ * toast that loaded for a few seconds resolved to an empty pill.
  */
-describe('settled styles are handed back to React', () => {
-  const popTheme = mergeTheme(defaultTheme, { motion: { iconPop: 777, iconPopDelay: 333 } });
-  /** Completes every recorded `withTiming` that targets `to`, as the UI thread would. */
-  function finishTimings(spy: jest.SpiedFunction<typeof Reanimated.withTiming>, to: number) {
-    act(() => {
-      for (const call of spy.mock.calls) {
-        const done = call[2] as ((finished?: boolean) => void) | undefined;
-        if (call[0] === to && done) done(true);
-      }
-    });
-  }
-  const contentView = () =>
-    hosts('View').find((node) => {
-      const style = flattened(node.props.style);
-      return style.flexShrink === 1 && style.flexDirection === 'row' && style.gap === undefined && style.paddingVertical === undefined;
-    })!;
-  const iconWrapper = () => hosts('View').find((node) => flattened(node.props.style).marginRight === 7)!;
+describe('entering and settling', () => {
+  /** The enter is the one `withTiming(1)` that reports back when it finishes. */
+  const entersOf = (spy: jest.SpiedFunction<typeof Reanimated.withTiming>) =>
+    spy.mock.calls.filter((call) => call[0] === 1 && typeof call[2] === 'function');
 
-  it('drops the content fade once the enter finishes', () => {
+  const popTheme = mergeTheme(defaultTheme, { motion: { iconPop: 777, iconPopDelay: 333 } });
+  // Off Liquid Glass and as a list, presence fades the whole toast on its wrapper.
+  const contentView = () => hosts('View').find((node) => flattened(node.props.style).transform !== undefined)!;
+
+  it('waits for the first height before it enters', () => {
     const timing = jest.spyOn(Reanimated, 'withTiming');
     render(<Bar toast={makeToast()} theme={popTheme} />);
+    expect(entersOf(timing)).toHaveLength(0);
+
+    layout();
+    expect(entersOf(timing)).toHaveLength(1);
+  });
+
+  it('does not enter twice for a second measurement', () => {
+    const timing = jest.spyOn(Reanimated, 'withTiming');
+    render(<Bar toast={makeToast()} theme={popTheme} />);
+    layout(56);
+    layout(72);
+    expect(entersOf(timing)).toHaveLength(1);
+  });
+
+  it('drops the fade once the enter finishes', () => {
+    render(<Bar toast={makeToast()} theme={popTheme} />);
+    layout();
     expect(flattened(contentView().props.style).opacity).toBe(0);
 
-    finishTimings(timing, 1);
+    act(() => stub.__flush());
     expect(flattened(contentView().props.style).opacity).toBeUndefined();
   });
 
   it('puts the fade back for the exit', () => {
-    const timing = jest.spyOn(Reanimated, 'withTiming');
     const { rerender } = render(<Bar toast={makeToast()} theme={popTheme} />);
-    finishTimings(timing, 1);
+    layout();
+    act(() => stub.__flush());
 
     rerender(<Bar toast={makeToast({ visible: false, dismissed: true })} theme={popTheme} />);
     expect(flattened(contentView().props.style).opacity).toBeDefined();
   });
 
-  it('drops the icon pop once it lands, and brings it back for an in-place type change', () => {
-    const timing = jest.spyOn(Reanimated, 'withTiming');
-    const toast = (type: Toast['type']) => makeToast({ type, iconStyle: { marginRight: 7 } });
-    const { rerender } = render(<Bar toast={toast('loading')} theme={popTheme} />);
-    finishTimings(timing, 1);
-    expect(flattened(iconWrapper().props.style).transform).toBeUndefined();
+  it('keeps the content settled through a type change', () => {
+    const { rerender } = render(<Bar toast={makeToast({ type: 'loading' })} theme={popTheme} />);
+    layout();
+    act(() => stub.__flush());
 
-    // The pop style is back while the new glyph pops (the stub has already
-    // collapsed its timing to the end value, so only its presence is checked).
-    rerender(<Bar toast={toast('success')} theme={popTheme} />);
-    expect(flattened(iconWrapper().props.style).transform).toBeDefined();
-
-    finishTimings(timing, 1);
-    expect(flattened(iconWrapper().props.style).transform).toBeUndefined();
-    // The content stayed settled through the type change.
+    rerender(<Bar toast={makeToast({ type: 'success' })} theme={popTheme} />);
     expect(flattened(contentView().props.style).opacity).toBeUndefined();
   });
 });

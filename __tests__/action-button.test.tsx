@@ -32,7 +32,6 @@ function makeToast(overrides: Partial<Toast> = {}): Toast {
     pauseDuration: 0,
     // Derived by the queue rather than by the bar, but still required on the type.
     resolvedPosition: 'top-center',
-    depth: 0,
     createdAt: 0,
     visible: true,
     dismissed: false,

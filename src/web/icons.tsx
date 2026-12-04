@@ -1,27 +1,19 @@
 import * as React from 'react';
+import { lightAccents } from '../core/defaults';
+import type { IconAccents } from '../core/types';
 
-/**
- * The built-in glyphs, drawn with the same paths, colours and timing as the
- * native ones. The strokes draw in with CSS (classes in `styles.ts`), and
- * Reduce Motion shows them finished.
- */
+/** The built-in glyphs: the native paths and timing, drawn in with CSS (see `styles.ts`). */
 
 export type WebIconKind = 'success' | 'error' | 'loading' | 'info' | 'warning' | 'blank';
 
-export const ACCENTS: Record<WebIconKind, string> = {
-  success: '#34C759',
-  error: '#FF3B30',
-  info: '#0A84FF',
-  warning: '#FF9F0A',
-  loading: '#8E8E93',
-  blank: '#8E8E93',
-};
+/** Default glyph colours, for light surfaces; pass the theme's `accents` for the rest. */
+export const ACCENTS = lightAccents;
 
 const CHECK_PATH = 'M4 12l5 5L20 6';
 const CHECK_LENGTH = Math.hypot(5, 5) + Math.hypot(11, 11);
 
-export function ToastGlyph({ kind, size, color }: { kind: WebIconKind; size: number; color?: string }) {
-  const accent = color ?? ACCENTS[kind];
+export function ToastGlyph({ kind, size, color, accents = ACCENTS }: { kind: WebIconKind; size: number; color?: string; accents?: IconAccents }) {
+  const accent = color ?? (kind === 'loading' || kind === 'blank' ? 'currentColor' : accents[kind]);
   const svg = { width: size, height: size, viewBox: '0 0 24 24', fill: 'none', 'aria-hidden': true } as const;
 
   if (kind === 'blank') return null;
@@ -43,8 +35,7 @@ export function ToastGlyph({ kind, size, color }: { kind: WebIconKind; size: num
           strokeWidth={2.4}
           strokeLinecap="round"
           strokeLinejoin="round"
-          // The gap is wider than the path, so a round cap cannot paint a dot
-          // at the far end while the check is still undrawn.
+          // The gap is wider than the path, so a round cap cannot paint a dot at its end.
           strokeDasharray={`${CHECK_LENGTH} ${CHECK_LENGTH * 2}`}
           style={{ '--eht-length': CHECK_LENGTH } as React.CSSProperties}
         />

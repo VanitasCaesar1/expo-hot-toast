@@ -55,7 +55,7 @@ export const moments: Moment[] = [
     code: `for (const item of cart) {
   toast(\`\${item} added to cart\`)
 }`,
-    note: 'Three show at once. The rest wait their turn, then get their full time.',
+    note: 'The newest three show. Here the older ones wait their turn; on a phone they leave.',
     at: step(14.2),
   },
   {

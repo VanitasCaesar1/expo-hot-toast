@@ -34,4 +34,4 @@ safe-area-context 5.7.
 - **The web draws frosted glass, not Liquid Glass.** Browsers have no
   equivalent of Apple's material, so the web gets a CSS backdrop blur. Browsers
   without `backdrop-filter` get the opaque surface.
-- **`toast.custom` toasts do not collapse** in a `stacked` Toaster.
+- **`toast.custom` toasts stack too**, but a custom toast draws its own surface, so a tucked one shows its own edge rather than a shared material.

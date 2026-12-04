@@ -20,17 +20,15 @@ import type { ToastTheme } from '../core/types';
  * as glass and then flips to opaque when the queue reflows would be a visible
  * artifact.
  */
-const NATIVE_GLASS =
+export const GLASS_SUPPORTED =
   Platform.OS === 'ios' && isLiquidGlassAvailable() && isGlassEffectAPIAvailable();
 
-/**
- * Why this second guard exists: early iOS 26 betas threw inside the
- * `UIGlassEffect` initializer (expo/expo#40911). `isGlassEffectAPIAvailable`
- * was added to give apps an escape hatch for those builds. On iOS 26 with a
- * beta that predates the fix, mounting a GlassView crashes the app rather than
- * degrading, so we treat "API not available" as "no glass".
- */
-export const GLASS_SUPPORTED = NATIVE_GLASS;
+/** The same answer as `GLASS_SUPPORTED`, under the name earlier versions exported. */
+export const NATIVE_GLASS = GLASS_SUPPORTED;
+
+// The second guard is for early iOS 26 betas, which threw inside the
+// `UIGlassEffect` initializer (expo/expo#40911): mounting a GlassView there
+// crashes rather than degrades, so "API not available" means "no glass".
 
 /**
  * Browsers that can blur what is behind an element. Liquid Glass is UIKit's and
@@ -38,14 +36,13 @@ export const GLASS_SUPPORTED = NATIVE_GLASS;
  * instead: a CSS backdrop blur under a translucent fill, with a lit rim. The
  * recipe follows Glassy UI's frost (glassyui.com, MIT).
  */
-const WEB_FROST =
+export const FROST_SUPPORTED =
   Platform.OS === 'web' &&
   typeof CSS !== 'undefined' &&
   typeof CSS.supports === 'function' &&
   (CSS.supports('backdrop-filter', 'blur(1px)') ||
     CSS.supports('-webkit-backdrop-filter', 'blur(1px)'));
 
-export const FROST_SUPPORTED = WEB_FROST;
 
 export type GlassSurfaceMode = 'glass' | 'frost' | 'blur' | 'opaque';
 
@@ -268,9 +265,8 @@ function fade(color: string, percent: number): string {
 /**
  * The web rung. The fill is `theme.background`, the translucent token, with any
  * glass tint laid over it, and the backdrop is blurred and saturated behind.
- * The edge is an inset shadow stack lit from the top left: a bright bevel, a
- * softer counter-bevel, an inner glow and a faint chromatic fringe, ringed by
- * the border colour and lifted by the theme's own shadow.
+ * The edge is three layers: the border colour as a hairline rim, one soft
+ * highlight along the top, and the theme's own shadow lifting it.
  *
  * React Native's types have no backdrop filter, so the style is cast; React
  * Native Web passes it through to the DOM, prefixing it for Safari.
@@ -280,11 +276,7 @@ function frostStyle(theme: ToastTheme, tintColor: string | undefined): ViewStyle
   const light = theme.frostHighlight;
   const shadow = [
     `inset 0 0 0 1px ${theme.border}`,
-    `inset 0 0 12px -4px ${fade(light, 60)}`,
-    `inset 1.5px 2.5px 1px -2px ${fade(light, 70)}`,
-    `inset -1.5px -2px 1px -2px ${fade(light, 50)}`,
-    'inset 2px 0 3px -1px rgb(80 160 255 / 0.06)',
-    'inset -2px 0 3px -1px rgb(255 90 150 / 0.06)',
+    `inset 0 1px 1px -0.5px ${fade(light, 70)}`,
     `0 ${theme.shadowOffsetY}px ${theme.shadowRadius * 2}px ${fade(theme.shadowColor, theme.shadowOpacity * 100)}`,
   ].join(', ');
   return {
@@ -308,5 +300,3 @@ const styles = StyleSheet.create({
     // the shadow tokens, the fallback's whole depth cue, never rendered.
   },
 });
-
-export { NATIVE_GLASS, WEB_FROST };

@@ -85,7 +85,6 @@ Or configure it:
     style: 'clear',          // 'regular' (default) or 'clear'
     tintColor: '#0A84FF33',
     interactive: true,       // the glass reacts to touch
-    containerize: true,      // neighbouring toasts blend (default)
   }}
 />
 ```

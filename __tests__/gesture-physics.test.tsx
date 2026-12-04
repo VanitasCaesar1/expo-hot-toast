@@ -78,7 +78,6 @@ const makeToast = (overrides: Partial<Toast> = {}): Toast => ({
   message: 'hello',
   pauseDuration: 0,
   resolvedPosition: 'top-center',
-  depth: 0,
   createdAt: 0,
   visible: true,
   dismissed: false,
@@ -87,8 +86,9 @@ const makeToast = (overrides: Partial<Toast> = {}): Toast => ({
 
 /**
  * Mounts one bar and hands back the handles its internals expose: the gesture
- * callbacks, the two shared values in declaration order (`dragX`, then `fling`),
- * and the `exiting` builder.
+ * callbacks, the two drag shared values, and the exit durations. The values
+ * are found by declaration order: the bar's own height, expand and slot values come
+ * first, then the motion hook's `dragX` and `dragY`.
  */
 function mountBar(panThreshold: number, onDismiss: ToastBarProps['onDismiss'], atTop = false, overrides: Partial<Toast> = {}) {
   const shared: Array<{ value: number }> = [];
@@ -126,9 +126,7 @@ function mountBar(panThreshold: number, onDismiss: ToastBarProps['onDismiss'], a
   let dragging = false;
 
   return {
-    dragX: shared[0]!,
-    fling: shared[1]!,
-    // Declared after `height` and `presence`.
+    dragX: shared[3]!,
     dragY: shared[4]!,
     // A drag starts with onStart, as Gesture Handler does on activation, and
     // events carry both axes; a test names only the axis it is about.
@@ -144,16 +142,19 @@ function mountBar(panThreshold: number, onDismiss: ToastBarProps['onDismiss'], a
       (config.onEnd as (e: Partial<PanEvent>) => void)({ translationY: 0, velocityY: 0, ...event });
     },
     /**
-     * Durations of the exit animations started by one dismissal. The bar is
-     * shown again first and the spy cleared, so the enter animation cannot leak
-     * into the reading.
+     * Durations of the exit animations started by one dismissal that was
+     * released at `fling` px/s. The bar is shown again first and the spy
+     * cleared, so the enter animation cannot leak into the reading.
      */
-    exitDurations: (): number[] => {
-      // Showing a hidden bar again is a revival, which resets the fling, so
-      // the fling the test set is put back once the bar is up.
-      const flung = shared[1]!.value;
+    exitDurations: (fling = 0, direction = 1): number[] => {
       view.rerender(bar(true));
-      shared[1]!.value = flung;
+      dragging = false;
+      (config.onEnd as (e: Partial<PanEvent>) => void)({
+        translationX: 100 * direction,
+        velocityX: fling * direction,
+        translationY: 0,
+        velocityY: 0,
+      });
       withTiming.mockClear();
       view.rerender(bar(false));
       return withTiming.mock.calls
@@ -271,7 +272,7 @@ describe('ToastBar — velocity-scaled exit', () => {
     // A swiped loading toast whose promise settles inside the exit is revived
     // under the same id, so the same bar shows the outcome. It must not keep the
     // swipe's off-screen offset.
-    const { drag, release, dragX, fling, setVisible } = mountBar(72, jest.fn());
+    const { drag, release, dragX, setVisible, exitDurations } = mountBar(72, jest.fn());
     drag({ translationX: 140, velocityX: 1200 });
     release({ translationX: 140, velocityX: 1200 });
     expect(Math.abs(dragX.value)).toBeGreaterThan(400);
@@ -279,7 +280,8 @@ describe('ToastBar — velocity-scaled exit', () => {
     setVisible(false);
     setVisible(true);
     expect(dragX.value).toBe(0);
-    expect(fling.value).toBe(0);
+    // The fling of the swipe is forgotten with it.
+    expect(exitDurations(0)).toEqual([defaultTheme.motion.exit]);
   });
 
   it('dismisses a fling that never reached the distance threshold', () => {
@@ -294,62 +296,57 @@ describe('ToastBar — velocity-scaled exit', () => {
     expect(onDismiss).toHaveBeenCalledWith('swipe-me', 'swipe');
   });
 
-  it('records the fling velocity, and its magnitude regardless of direction', () => {
-    const { release, fling } = mountBar(72, jest.fn());
+  it('shortens the exit by the fling\'s speed, whichever way it went', () => {
+    const { exitDurations } = mountBar(72, jest.fn(), false, { swipeDirections: ['left', 'right'] });
+    const full = defaultTheme.motion.exit;
 
-    release({ translationX: 10, velocityX: 1500 });
-    expect(fling.value).toBe(1500);
-
-    // Only the speed is retained; the exit builder takes `Math.abs` itself.
-    release({ translationX: -10, velocityX: -2400 });
-    expect(fling.value).toBe(2400);
+    expect(exitDurations(1500, 1)).toEqual([full * (1 - 0.25 * (1500 / 1800))]);
+    // Only the speed counts, not the sign.
+    expect(exitDurations(2400, -1)).toEqual([full * 0.75]);
   });
 
   it('shortens the exit in proportion to the fling', () => {
-    const { fling, exitDurations } = mountBar(72, jest.fn());
+    const { exitDurations } = mountBar(72, jest.fn());
     const full = defaultTheme.motion.exit;
 
-    fling.value = 0;
-    expect(exitDurations()).toEqual([full]);
+    expect(exitDurations(0)).toEqual([full]);
 
     // Half the speed shortens the exit by an eighth of it, floored at zero.
-    fling.value = 900;
-    expect(exitDurations()).toEqual([full * 0.875]);
+    expect(exitDurations(900)).toEqual([full * 0.875]);
 
     // 1800px/s is "a deliberate flick": the full 25% comes off.
-    fling.value = 1800;
-    expect(exitDurations()).toEqual([full * 0.75]);
+    expect(exitDurations(1800)).toEqual([full * 0.75]);
   });
 
   it('clamps the shortening so an arbitrarily violent flick cannot skip the exit', () => {
-    const { fling, exitDurations } = mountBar(72, jest.fn());
+    const { exitDurations } = mountBar(72, jest.fn());
     const floored = defaultTheme.motion.exit * 0.75;
 
-    fling.value = 1800;
-    expect(exitDurations()).toEqual([floored]);
-
-    fling.value = 90_000;
-    expect(exitDurations()).toEqual([floored]);
+    expect(exitDurations(1800)).toEqual([floored]);
+    expect(exitDurations(90_000)).toEqual([floored]);
   });
 
   it('drives the whole exit from one animation', () => {
     // Travel, scale and the content fade are one motion of one toast. Driving
     // them on different clocks is what makes an exit look like two things
     // happening.
-    const { fling, exitDurations } = mountBar(72, jest.fn());
-    fling.value = 1200;
+    const { exitDurations } = mountBar(72, jest.fn());
 
-    expect(exitDurations()).toHaveLength(1);
+    expect(exitDurations(1200)).toHaveLength(1);
   });
 
   it('follows a fling observed on a real release', () => {
-    // Ties the shared value to the gesture that writes it, so the two halves of
-    // the feature cannot drift apart.
-    const { release, fling, exitDurations } = mountBar(72, jest.fn());
+    // The release that dismisses is what shortens the exit that follows.
+    const { release, setVisible } = mountBar(72, jest.fn());
+    const withTiming = jest.spyOn(Reanimated, 'withTiming');
 
     release({ translationX: 5, velocityX: 1800 });
-    expect(fling.value).toBe(1800);
-    expect(exitDurations()).toEqual([defaultTheme.motion.exit * 0.75]);
+    withTiming.mockClear();
+    setVisible(false);
+    const exits = withTiming.mock.calls.filter((call) => call[0] === 0);
+    expect(exits.map((call) => (call[1] as { duration?: number }).duration)).toEqual([
+      defaultTheme.motion.exit * 0.75,
+    ]);
   });
 });
 

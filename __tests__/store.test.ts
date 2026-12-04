@@ -27,7 +27,6 @@ const baseToast = (over: Partial<Toast> = {}): Toast => ({
   // Derived by the queue in production: the anchor the toast resolved to, and
   // its place in that anchor's stack.
   resolvedPosition: 'top-center',
-  depth: 0,
   createdAt: Date.now(),
   visible: true,
   dismissed: false,
@@ -62,6 +61,7 @@ describe('reducer', () => {
   const initial: ToasterState = {
     toasts: [],
     pausedAt: undefined,
+    pauseCredit: {},
     settings: { visibleToasts: 3, maxPending: 10, dropPolicy: 'oldest' },
   };
 
@@ -74,11 +74,15 @@ describe('reducer', () => {
     ...initial,
     settings: { visibleToasts: 2, maxPending: 1, dropPolicy: 'oldest' },
   };
+  // Toasts that never time out wait for room when pushed off screen, so they
+  // fill the pending buffer the drop policy guards. (A short-lived one pushed
+  // off is dismissed as overflow at once and never waits.)
+  const waiting = (id: string) => baseToast({ id, duration: Infinity });
 
   it('leaves everything alone while the queue is within capacity', () => {
-    let state = reducer(overflowing, { type: ActionType.ADD_TOAST, toast: baseToast({ id: 'a' }) });
-    state = reducer(state, { type: ActionType.ADD_TOAST, toast: baseToast({ id: 'b' }) });
-    state = reducer(state, { type: ActionType.ADD_TOAST, toast: baseToast({ id: 'c' }) });
+    let state = reducer(overflowing, { type: ActionType.ADD_TOAST, toast: waiting('a') });
+    state = reducer(state, { type: ActionType.ADD_TOAST, toast: waiting('b') });
+    state = reducer(state, { type: ActionType.ADD_TOAST, toast: waiting('c') });
 
     // 2 + 1 = 3, so the third toast is queued rather than dropped. The cap is
     // soft; a slice would have deleted 'a' here.
@@ -87,10 +91,10 @@ describe('reducer', () => {
   });
 
   it('marks the overflow victim instead of deleting it', () => {
-    let state = reducer(overflowing, { type: ActionType.ADD_TOAST, toast: baseToast({ id: 'a' }) });
-    state = reducer(state, { type: ActionType.ADD_TOAST, toast: baseToast({ id: 'b' }) });
-    state = reducer(state, { type: ActionType.ADD_TOAST, toast: baseToast({ id: 'c' }) });
-    state = reducer(state, { type: ActionType.ADD_TOAST, toast: baseToast({ id: 'd' }) });
+    let state = reducer(overflowing, { type: ActionType.ADD_TOAST, toast: waiting('a') });
+    state = reducer(state, { type: ActionType.ADD_TOAST, toast: waiting('b') });
+    state = reducer(state, { type: ActionType.ADD_TOAST, toast: waiting('c') });
+    state = reducer(state, { type: ActionType.ADD_TOAST, toast: waiting('d') });
 
     expect(state.toasts).toHaveLength(4);
 
@@ -112,10 +116,10 @@ describe('reducer', () => {
       settings: { ...overflowing.settings, dropPolicy: 'newest' },
     };
 
-    let state = reducer(newest, { type: ActionType.ADD_TOAST, toast: baseToast({ id: 'a' }) });
-    state = reducer(state, { type: ActionType.ADD_TOAST, toast: baseToast({ id: 'b' }) });
-    state = reducer(state, { type: ActionType.ADD_TOAST, toast: baseToast({ id: 'c' }) });
-    state = reducer(state, { type: ActionType.ADD_TOAST, toast: baseToast({ id: 'd' }) });
+    let state = reducer(newest, { type: ActionType.ADD_TOAST, toast: waiting('a') });
+    state = reducer(state, { type: ActionType.ADD_TOAST, toast: waiting('b') });
+    state = reducer(state, { type: ActionType.ADD_TOAST, toast: waiting('c') });
+    state = reducer(state, { type: ActionType.ADD_TOAST, toast: waiting('d') });
 
     expect(state.toasts.filter((t) => t.dismissReason === 'overflow')).toHaveLength(1);
     expect(state.toasts.find((t) => t.id === 'd')!.dismissReason).toBe('overflow');
@@ -161,7 +165,21 @@ describe('reducer', () => {
     state = reducer(state, { type: ActionType.END_PAUSE, time: t0 + 2_500 });
 
     expect(state.pausedAt).toBeUndefined();
-    expect(state.toasts[0]!.pauseDuration).toBe(2_500);
+    expect(state.pauseCredit.a).toBe(2_500);
+  });
+
+  it('START_PAUSE and END_PAUSE leave every toast object untouched', () => {
+    const t0 = 1_000_000;
+    const a = baseToast({ id: 'a', createdAt: t0 - 1 });
+    const b = baseToast({ id: 'b', createdAt: t0 - 2 });
+    let state = reducer(initial, { type: ActionType.ADD_TOAST, toast: a });
+    state = reducer(state, { type: ActionType.ADD_TOAST, toast: b });
+    const before = state.toasts;
+    state = reducer(state, { type: ActionType.START_PAUSE, time: t0 });
+    expect(state.toasts).toBe(before);
+    state = reducer(state, { type: ActionType.END_PAUSE, time: t0 + 100 });
+    expect(state.toasts).toBe(before);
+    expect(state.toasts[0]).toBe(before[0]);
   });
 
   it('END_PAUSE keeps the object of a toast it credits nothing', () => {
@@ -177,7 +195,8 @@ describe('reducer', () => {
     state = reducer(state, { type: ActionType.END_PAUSE, time: t0 + 2_500 });
 
     expect(state.toasts.find((t) => t.id === 'late')).toBe(before);
-    expect(state.toasts.find((t) => t.id === 'early')!.pauseDuration).toBe(2_500);
+    expect(state.pauseCredit.early).toBe(2_500);
+    expect(state.pauseCredit.late).toBeUndefined();
   });
 
   it('dismisses every toast when given no id', () => {
@@ -192,7 +211,7 @@ describe('reducer', () => {
 describe('resolveToast', () => {
   it('falls back to the per-type duration table', () => {
     const resolved = resolveToast(baseToast({ type: 'success' }));
-    expect(resolved.duration).toBe(2000);
+    expect(resolved.duration).toBe(4000);
 
     const loading = resolveToast(baseToast({ type: 'loading' }));
     expect(loading.duration).toBe(Infinity);
@@ -530,7 +549,7 @@ describe('theme', () => {
   it('emits css custom properties for the styling-lib bridge', () => {
     const vars = toastCssVars();
     expect(vars['--eh-toast-radius']).toBe(defaultTheme.radius);
-    expect(vars['--eh-toast-motion-enter']).toBe('350ms');
+    expect(vars['--eh-toast-motion-enter']).toBe('320ms');
     expect(Object.keys(vars).some((k) => k.startsWith('--eh-toast-'))).toBe(true);
   });
 });

@@ -6,14 +6,11 @@ this covers the decisions behind it, for contributors and the curious.
 ## Liquid Glass
 
 Toasts render through `expo-glass-effect`, which wraps the genuine
-`UIGlassEffect` / `UIGlassContainerEffect` classes rather than approximating
-glass with a blur.
+`UIGlassEffect` class rather than approximating glass with a blur.
 
-Each toast is its own `GlassView`, and every toast in a stack shares one
-`GlassContainer`, so UIKit treats them as one glass group: neighbours blend into
-each other when they come within `glass.containerSpacing` (default: the stack
-`gap`). At the default gap they read as separate pills. One container per toast
-would merge nothing, because UIKit only merges glass views that share one.
+Each toast is its own `GlassView`. There is no `GlassContainer`: a container
+merges glass views that sit close together, and a collapsed stack sits closer
+than any spacing would allow, so the tucked toasts would fuse into one blob.
 
 **Opacity is never animated on the material.** A Liquid Glass view stops
 rendering when its own or an ancestor's opacity reaches zero, and UIKit does not
@@ -23,8 +20,8 @@ through UIKit's own effect animation (`glassEffectStyle` animated to and from
 confined to the icon and text *inside* the glass.
 
 The material carries its own corner radius. Clipping a square glass view with a
-rounded `overflow: hidden` parent cuts off the rim highlight and stops
-neighbouring toasts from merging, so nothing above the surface clips.
+rounded `overflow: hidden` parent cuts off the rim highlight, so nothing above
+the surface clips.
 
 ### The fallback ladder
 
@@ -57,6 +54,17 @@ styles, and automatic label-colour adaptation. There is also no in-place
 `transition()` cross-dissolve: it needs `snapshotView(afterScreenUpdates:)`, and
 the nearest RN equivalent is an opacity animation that cannot touch the glass.
 
+## The stack
+
+Stacks are collapsed by default (`stacked`), newest in front, and a tap fans
+them out. On native every toast is absolutely positioned at the anchor inset and
+placed on the UI thread: the Toaster writes each toast's place in its stack to
+one shared record per commit, each toast writes its own measured height, and
+each toast's reaction derives its offset and scale from both. A toast coming or
+going therefore re-renders no other toast, and no layout animation is involved.
+The stack is drawn back to front, so the front toast lands on top with no
+z-index; with a screen reader it is a list, front first.
+
 ## Queue: a soft visible cap
 
 `react-hot-toast` hardcodes `TOAST_LIMIT = 20` and enforces it with
@@ -64,14 +72,13 @@ the nearest RN equivalent is an opacity animation that cannot touch the glass.
 animation, and the toast the user was reading blinks out. Twenty simultaneous
 toasts is also a wall of glass rather than a queue.
 
-Here up to `visibleToasts` (default 3) are visible *per position*, first come,
-first shown; the overflow stays stored with its timer **unarmed**, and is
-promoted into the freed slot on dismissal, in the order it arrived. A burst
-plays in the order it was fired. Errors and `important` toasts go ahead of
-the queue: the toast that arrived last among those showing waits for them,
-leaving the screen to come back when space frees. Nothing is evicted until `visibleToasts + maxPending` is exceeded, at
-which point `dropPolicy` decides which end to drop — and even then the victim
-plays its exit and reports `dismissReason: 'overflow'`.
+Here up to `visibleToasts` (default 3) are visible *per position*, newest in
+front. A newer toast pushes the oldest out: a short-lived one is dismissed with
+`dismissReason: 'overflow'` and does not return; a loading toast, one with an
+action or one that never times out goes back to the queue with its timer
+**unarmed**, and returns when room frees. Errors and `important` toasts take a
+place first. Past `visibleToasts + maxPending`, `dropPolicy` picks which end of
+the queue to drop, and the victim plays its exit and reports `'overflow'` too.
 
 Promotion is implicit: the visible slice is recomputed from the live list each
 render, so removing a toast promotes the next one with no imperative step to

@@ -76,6 +76,28 @@ describe('frosted glass on the web', () => {
     expect(style.boxShadow).toContain(darkTheme.frostHighlight);
   });
 
+  it('draws the edge in three layers: a hairline rim, one top highlight and one shadow', () => {
+    const { GlassSurface } = load('web', true);
+    render(<GlassSurface theme={defaultTheme} testID="surface" />);
+    // Split on the commas outside parentheses.
+    const layers: string[] = [];
+    let depth = 0;
+    let from = 0;
+    const shadow = String(surfaceStyle().boxShadow);
+    for (let i = 0; i < shadow.length; i++) {
+      if (shadow[i] === '(') depth++;
+      else if (shadow[i] === ')') depth--;
+      else if (shadow[i] === ',' && depth === 0) {
+        layers.push(shadow.slice(from, i).trim());
+        from = i + 1;
+      }
+    }
+    layers.push(shadow.slice(from).trim());
+    expect(layers).toHaveLength(3);
+    expect(layers[0]).toBe(`inset 0 0 0 1px ${defaultTheme.border}`);
+    expect(String(surfaceStyle().boxShadow)).not.toContain('rgb(80 160 255');
+  });
+
   it('lays the glass tint over the fill', () => {
     const { GlassSurface } = load('web', true);
     render(<GlassSurface theme={defaultTheme} glass={{ tintColor: 'rgba(52,199,89,0.22)' }} testID="surface" />);

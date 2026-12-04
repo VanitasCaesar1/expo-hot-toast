@@ -57,7 +57,7 @@ describe('a toast pushed back into the queue', () => {
   it('is not drawn again when the overflow drops it', () => {
     const { result } = renderHook(() => useToaster({ visibleToasts: 1, maxPending: 1, exitDuration: EXIT }));
     act(() => {
-      toast('t0', { duration: 60_000 });
+      toast.loading('t0');
     });
     act(() => {
       toast.error('t1', { duration: 60_000 });
@@ -198,21 +198,21 @@ describe('slots', () => {
   });
 });
 
-describe('first come, first shown', () => {
-  it('a toast brought back by id waits behind the one that moved up', () => {
+describe('newest in front', () => {
+  it('a toast brought back by id is news again and takes the place', () => {
     const { result } = renderHook(() => useToaster({ visibleToasts: 1, exitDuration: EXIT }));
     act(() => {
       toast('A', { id: 'a', duration: 60_000 });
-      toast('B', { duration: 60_000 });
+      toast('B', { duration: Infinity });
     });
     act(() => toast.dismiss('a'));
     act(() => {
       toast('A again', { id: 'a', duration: 60_000 });
     });
-    // B keeps the place it moved up into; A, news again, waits its turn.
+    // A, news again, is the newest and takes the place; B waits.
     const showing = result.current.toasts.filter((t) => !t.dismissed && !t.queued).map((t) => t.message);
-    expect(showing).toEqual(['B']);
-    expect(result.current.pending.map((t) => t.message)).toEqual(['A again']);
+    expect(showing).toEqual(['A again']);
+    expect(result.current.pending.map((t) => t.message)).toEqual(['B']);
   });
 
   it('spreads out deadlines that meet after a pause', () => {
@@ -263,7 +263,7 @@ describe('toast.update', () => {
     });
     advance(5000);
     act(() => toast.update(id, { type: 'success', message: 'Saved' }));
-    advance(deadline(2000) - 50);
+    advance(deadline(4000) - 50);
     expect(getState().toasts.find((t) => t.id === id)!.dismissed).toBe(false);
     advance(100);
     expect(getState().toasts.find((t) => t.id === id)!.dismissed).toBe(true);

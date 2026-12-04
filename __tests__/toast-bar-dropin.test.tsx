@@ -1,6 +1,7 @@
 import { render, screen, fireEvent, act, cleanup } from '@testing-library/react-native';
 import * as React from 'react';
-import { AccessibilityInfo, Text } from 'react-native';
+import { AccessibilityInfo, Pressable, Text } from 'react-native';
+import { stub } from './reanimated-stub';
 import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals';
 import { Toaster } from '../src/components/toaster';
 import { ToastBar, ToastBarContext } from '../src/components/toast-bar';
@@ -31,7 +32,6 @@ const makeToast = (overrides: Partial<Toast> = {}): Toast => ({
   message: 'hello',
   pauseDuration: 0,
   resolvedPosition: 'top-center',
-  depth: 0,
   createdAt: 0,
   visible: true,
   dismissed: false,
@@ -47,14 +47,13 @@ describe('ToastBar with no props but the toast', () => {
   });
 
   it('derives atTop from the toast position', () => {
-    // Fresh mounts: the offset is only non-zero before the enter has started.
     const top = render(<ToastBar toast={makeToast({ resolvedPosition: 'top-left' })} />);
-    // A top-anchored toast enters from above, so its pre-enter offset is negative.
-    expect(enterOffset()).toBeLessThan(0);
+    // A top-anchored toast leaves toward its edge, above, so its offset is negative.
+    expect(leaveOffset(top, (visible) => <ToastBar toast={makeToast({ resolvedPosition: 'top-left', ...gone(visible) })} />)).toBeLessThan(0);
     top.unmount();
 
-    render(<ToastBar toast={makeToast({ resolvedPosition: 'bottom-right' })} />);
-    expect(enterOffset()).toBeGreaterThan(0);
+    const bottom = render(<ToastBar toast={makeToast({ resolvedPosition: 'bottom-right' })} />);
+    expect(leaveOffset(bottom, (visible) => <ToastBar toast={makeToast({ resolvedPosition: 'bottom-right', ...gone(visible) })} />)).toBeGreaterThan(0);
   });
 
   it('dismisses through the toast API, in the toast\'s own Toaster', () => {
@@ -98,15 +97,17 @@ describe('ToastBar context', () => {
 
   it('reads everything from the Toaster when no prop is given', () => {
     const value = slot();
-    render(
+    const ui = (visible: boolean) => (
       <ToastBarContext.Provider value={value}>
-        <ToastBar toast={makeToast({ dismissOnTap: true })} />
-      </ToastBarContext.Provider>,
+        <ToastBar toast={makeToast({ dismissOnTap: true, ...gone(visible) })} />
+      </ToastBarContext.Provider>
     );
+    const view = render(ui(true));
 
     expect(find((s) => s.maxWidth === 123)).toBeTruthy();
     // atTop: false from context, though the toast says top-center.
-    expect(enterOffset()).toBeGreaterThan(0);
+    expect(leaveOffset(view, ui)).toBeGreaterThan(0);
+    view.rerender(ui(true));
 
     const alert = screen.getByLabelText('hello');
     act(() => {
@@ -122,20 +123,18 @@ describe('ToastBar context', () => {
   it('lets an explicit prop win over the context', () => {
     const value = slot();
     const onDismiss = jest.fn();
-    render(
+    const theme = { ...defaultTheme, maxWidth: 77 };
+    const ui = (visible: boolean) => (
       <ToastBarContext.Provider value={value}>
-        <ToastBar
-          toast={makeToast({ dismissOnTap: true })}
-          theme={{ ...defaultTheme, maxWidth: 77 }}
-          atTop
-          onDismiss={onDismiss}
-        />
-      </ToastBarContext.Provider>,
+        <ToastBar toast={makeToast({ dismissOnTap: true, ...gone(visible) })} theme={theme} atTop onDismiss={onDismiss} />
+      </ToastBarContext.Provider>
     );
+    const view = render(ui(true));
 
     expect(find((s) => s.maxWidth === 77)).toBeTruthy();
     expect(find((s) => s.maxWidth === 123)).toBeNull();
-    expect(enterOffset()).toBeLessThan(0);
+    expect(leaveOffset(view, ui)).toBeLessThan(0);
+    view.rerender(ui(true));
 
     act(() => {
       fireEvent.press(screen.getByLabelText('hello'));
@@ -295,13 +294,28 @@ function find(predicate: (style: Record<string, any>) => boolean): HostNode | nu
   return hosts('View').find((node) => predicate(flatten(node.props.style))) ?? null;
 }
 
+/** A toast's visibility flags, as the store sets them while it leaves. */
+const gone = (visible: boolean): Partial<Toast> => (visible ? {} : { visible: false, dismissed: true });
+
 /**
- * translateY of the bar's transform wrapper before the enter animation has
- * moved it. The Reanimated stub evaluates the style once, at presence 0.
+ * translateY of the bar's transform wrapper while it leaves: measured at 56,
+ * then shown hidden, with the Reanimated stub evaluating styles live. The
+ * direction it travels is the direction of its anchored edge.
  */
-function enterOffset(): number {
-  const node = find(
-    (s) => Array.isArray(s.transform) && s.transform.some((t: any) => 'translateY' in t),
-  )!;
-  return flatten(node.props.style).transform.find((t: any) => 'translateY' in t).translateY;
+function leaveOffset(view: { rerender: (ui: React.ReactElement) => void }, ui: (visible: boolean) => React.ReactElement): number {
+  stub.__setLiveStyles(true);
+  try {
+    const bars = (screen as unknown as { UNSAFE_getAllByType: (type: unknown) => Array<{ props: Record<string, any> }> })
+      .UNSAFE_getAllByType(Pressable);
+    act(() => {
+      bars[0]!.props.onLayout({ nativeEvent: { layout: { height: 56 } } });
+    });
+    view.rerender(ui(false));
+    const node = find(
+      (s) => Array.isArray(s.transform) && s.transform.some((t: any) => 'translateY' in t),
+    )!;
+    return flatten(node.props.style).transform.find((t: any) => 'translateY' in t).translateY;
+  } finally {
+    stub.__setLiveStyles(false);
+  }
 }

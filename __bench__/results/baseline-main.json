@@ -1,0 +1,79 @@
+{
+  "burst of 5": {
+    "wallMs": 6,
+    "jsMs": 5,
+    "commits": 10,
+    "hookRenders": 30,
+    "animations": 21,
+    "hostViews": 12,
+    "layoutAnims": 6,
+    "layoutRuns": 3,
+    "glassViews": 4
+  },
+  "burst of 5, stacked": {
+    "wallMs": 5.7,
+    "jsMs": 4,
+    "commits": 13,
+    "hookRenders": 30,
+    "animations": 27,
+    "hostViews": 12,
+    "layoutAnims": 6,
+    "layoutRuns": 3,
+    "glassViews": 3
+  },
+  "mixed heights": {
+    "wallMs": 4.6,
+    "jsMs": 3,
+    "commits": 8,
+    "hookRenders": 26,
+    "animations": 17,
+    "hostViews": 12,
+    "layoutAnims": 6,
+    "layoutRuns": 3,
+    "glassViews": 4
+  },
+  "promise with 2 on screen": {
+    "wallMs": 3.5,
+    "jsMs": 3,
+    "commits": 5,
+    "hookRenders": 21,
+    "animations": 15,
+    "hostViews": 30,
+    "layoutAnims": 6,
+    "layoutRuns": 2,
+    "glassViews": 4
+  },
+  "dismiss middle of 3": {
+    "wallMs": 3.7,
+    "jsMs": 2,
+    "commits": 6,
+    "hookRenders": 21,
+    "animations": 16,
+    "hostViews": 19,
+    "layoutAnims": 4,
+    "layoutRuns": 0,
+    "glassViews": 3
+  },
+  "progress, 40 updates": {
+    "wallMs": 3,
+    "jsMs": 2,
+    "commits": 4,
+    "hookRenders": 14,
+    "animations": 11,
+    "hostViews": 24,
+    "layoutAnims": 4,
+    "layoutRuns": 0,
+    "glassViews": 3
+  },
+  "queue of 12 drains": {
+    "wallMs": 8.8,
+    "jsMs": 7,
+    "commits": 19,
+    "hookRenders": 45,
+    "animations": 33,
+    "hostViews": 51,
+    "layoutAnims": 12,
+    "layoutRuns": 3,
+    "glassViews": 7
+  }
+}

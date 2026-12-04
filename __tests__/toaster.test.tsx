@@ -6,7 +6,7 @@ import * as Haptics from 'expo-haptics';
 import { Toaster } from '../src/components/toaster';
 import { triggerToastHaptic } from '../src/utils/haptics';
 import { toast } from '../src/core/toast';
-import { __resetStore } from '../src/core/store';
+import { __resetStore, getState } from '../src/core/store';
 import { __resetIdCounter } from '../src/core/ids';
 
 beforeEach(() => {
@@ -38,7 +38,8 @@ describe('Toaster — placement', () => {
   });
 
   it('keeps multiple simultaneous toasts on screen', () => {
-    render(<Toaster />);
+    // A list: in a stack the older toasts are tucked and hidden from queries.
+    render(<Toaster stacked={false} />);
     act(() => {
       toast('one');
       toast('two');
@@ -227,6 +228,36 @@ describe('Toaster — haptics', () => {
   });
 });
 
+describe('Toaster — overflow by platform', () => {
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  it('dismisses older plain toasts pushed out on a phone', () => {
+    render(<Toaster />);
+    act(() => {
+      for (let n = 1; n <= 5; n++) toast(`T${n}`);
+    });
+    expect(getState().settings.overflow).toBe('dismiss');
+    expect(getState().toasts.filter((t) => t.dismissed).map((t) => t.message)).toEqual(['T2', 'T1']);
+  });
+
+  it('queues them on the web', () => {
+    jest.replaceProperty(Platform, 'OS', 'web');
+    render(<Toaster />);
+    act(() => {
+      for (let n = 1; n <= 5; n++) toast(`T${n}`);
+    });
+    expect(getState().settings.overflow).toBe('queue');
+    expect(getState().toasts.filter((t) => t.dismissed)).toEqual([]);
+  });
+
+  it('takes an explicit overflow over the platform default', () => {
+    render(<Toaster overflow="queue" />);
+    expect(getState().settings.overflow).toBe('queue');
+  });
+});
+
 describe('Toaster — haptics on Android', () => {
   // Regression: Android buzzed the success pattern for every blank and custom
   // toast, and an unsupported device turned the rejection into an unhandled one.
@@ -272,7 +303,7 @@ describe('Toaster — toastOptions', () => {
   it('applies a per-type bucket', () => {
     // Regression: the Toaster stripped `toastOptions.success` and friends before
     // resolving, so per-type defaults never reached a toast.
-    render(<Toaster toastOptions={{ success: { icon: <Text>per-type icon</Text> } }} />);
+    render(<Toaster stacked={false} toastOptions={{ success: { icon: <Text>per-type icon</Text> } }} />);
     act(() => {
       toast.success('done');
       toast.error('broke');

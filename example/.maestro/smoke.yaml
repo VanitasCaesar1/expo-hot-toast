@@ -147,8 +147,8 @@ appId: dev.expohottoast.example
     notVisible: "Payment received"
     timeout: 5000
 
-# Five at once: the first three show, the other two wait their turn and are
-# promoted, in order, as space frees.
+# Five at once: the newest three show. The two oldest are short-lived, so they
+# are dismissed as overflow rather than held behind the newer ones.
 - scrollUntilVisible:
     element:
       id: "row-burst-of-five"
@@ -157,25 +157,34 @@ appId: dev.expohottoast.example
 - tapOn:
     id: "row-burst-of-five"
     waitToSettleTimeoutMs: 300
-- assertVisible: "Item 1 added to cart"
-- assertVisible: "Item 3 added to cart"
-- assertNotVisible: "Item 4 added to cart"
-- assertNotVisible: "Item 5 added to cart"
+- assertVisible: "Item 5 added to cart"
+# iOS shows the newest three. Android's Material snackbar shows one: each new
+# snackbar replaces the last, so only Item 5 is left.
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - assertVisible: "Item 3 added to cart"
+- assertNotVisible: "Item 1 added to cart"
+- assertNotVisible: "Item 2 added to cart"
 - takeScreenshot: 06-burst-queue
-- tapOn: "Item 1 added to cart"
-- extendedWaitUntil:
-    visible: "Item 4 added to cart"
-    timeout: 5000
-- tapOn: "Item 2 added to cart"
-- extendedWaitUntil:
-    visible: "Item 5 added to cart"
-    timeout: 5000
-- tapOn: "Item 3 added to cart"
-- tapOn: "Item 4 added to cart"
 - tapOn: "Item 5 added to cart"
 - extendedWaitUntil:
     notVisible: "Item 5 added to cart"
     timeout: 5000
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - tapOn: "Item 4 added to cart"
+      - tapOn: "Item 3 added to cart"
+      - extendedWaitUntil:
+          notVisible: "Item 3 added to cart"
+          timeout: 5000
+# Overflow is final: the older ones do not come back.
+- assertNotVisible: "Item 4 added to cart"
+- assertNotVisible: "Item 3 added to cart"
+- assertNotVisible: "Item 1 added to cart"
 
 # Three taps, one toast: dismissing it leaves nothing behind. Rows are
 # scrolled to the middle first, clear of Android's bottom snackbars.
@@ -232,7 +241,7 @@ appId: dev.expohottoast.example
 - tapOn:
     id: "row-burst-of-five"
     waitToSettleTimeoutMs: 300
-- assertVisible: "Item 3 added to cart"
+- assertVisible: "Item 5 added to cart"
 - takeScreenshot: 08b-stacked
 - scrollUntilVisible:
     element:
@@ -243,7 +252,7 @@ appId: dev.expohottoast.example
     id: "row-stacked"
     waitToSettleTimeoutMs: 300
 - extendedWaitUntil:
-    notVisible: "Item 3 added to cart"
+    notVisible: "Item 5 added to cart"
     timeout: 5000
 
 - scrollUntilVisible:

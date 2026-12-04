@@ -51,13 +51,14 @@ const DRAIN_TICK = 100;
 /**
  * How much clock the burst needs to drain, derived from the motion table.
  *
- * The cap has to empty before the *last* queued toast is promoted, and each
- * promotion then runs a whole duration of its own:
+ * Written when the older toasts of a burst waited and were promoted, so it
+ * covers a full second wave; with short-lived overflow dismissed at once it is
+ * a generous bound:
  *
  *   deadline(cap - 1)   the deepest toast of the first wave to be dismissed
  *   + motion.exit       ... and removed, freeing the slot it was holding
- *   + deadline(0)       the last promoted toast's full life
- *   + motion.exit       ... and its own removal
+ *   + deadline(0)       a second wave's full life
+ *   + motion.exit       ... and its removal
  *
  * plus one tick per step, because a removal is scheduled on the tick that observes
  * the dismissal rather than at the instant the deadline passes. A bound rather
@@ -67,12 +68,6 @@ const DRAIN_TICK = 100;
 const drainMs =
   deadline(CAP - 1) + 2 * defaultMotion.exit + deadline(0) + BURST * DRAIN_TICK;
 
-/**
- * Clock at which the first queued toast has been promoted: the front toast's
- * deadline, then the exit that has to finish before its slot is freed, then the
- * next tick on which the resulting removal can be observed.
- */
-const promotedAt = deadline(0) + defaultMotion.exit + 2 * DRAIN_TICK;
 
 /**
  * The store's record of one rendered toast. The tree cannot show whether a
@@ -130,7 +125,6 @@ describe('close button', () => {
       // derives have to be supplied: the resolved anchor, and its place in that
       // anchor's stack.
       resolvedPosition: 'top-center',
-      depth: 0,
       createdAt: Date.now(),
       visible: true,
       dismissed: false,
@@ -175,7 +169,6 @@ describe('close button', () => {
             message: 'tinted',
             pauseDuration: 0,
             resolvedPosition: 'top-center',
-            depth: 0,
             createdAt: Date.now(),
             visible: true,
             dismissed: false,
@@ -278,35 +271,24 @@ describe('auto-dismissal reaches the screen', () => {
       }
     });
 
-    // visibleToasts defaults to 3. The first three show and the other three
-    // are queued rather than mounted, so a burst is no longer a wall of glass.
-    expect(screen.getAllByText(/burst /)).toHaveLength(CAP);
-    expect(screen.getByText('burst 0')).toBeTruthy();
-    expect(screen.queryByText('burst 3')).toBeNull();
-
-    // Drain in ticks until the front toast has retired and the first queued toast
-    // has taken its slot.
-    for (let elapsed = 0; elapsed < promotedAt; elapsed += DRAIN_TICK) {
-      act(() => {
-        jest.advanceTimersByTime(DRAIN_TICK);
-      });
+    // visibleToasts defaults to 3. The newest three show; the other three are
+    // short-lived, so each is dismissed as overflow the moment a newer one
+    // pushes it off, and never mounts. A burst is no longer a wall of glass.
+    // Tucked toasts are hidden from accessibility queries, so count them all.
+    expect(screen.getAllByText(/burst /, { includeHiddenElements: true })).toHaveLength(CAP);
+    expect(screen.getByText('burst 5')).toBeTruthy();
+    expect(screen.queryByText('burst 0', { includeHiddenElements: true })).toBeNull();
+    for (const old of ['burst 0', 'burst 1', 'burst 2']) {
+      expect(storeFor(old).dismissReason).toBe('overflow');
     }
 
-    // The promotion itself is the point worth asserting: a queued toast arrives on
-    // screen *alive*. It cannot be told apart from a retired one by looking at the
-    // tree — a dismissed toast stays mounted so its exit can play — so the
-    // assertion reads the store, where a promotion that expired on its own tick
-    // would show up as `dismissed`.
-    expect(screen.getByText('burst 3')).toBeTruthy();
-    expect(storeFor('burst 3').dismissed).toBe(false);
-    expect(storeFor('burst 3').dismissReason).toBeUndefined();
-
-    // Keep draining: each retirement frees a slot, the next queued toast is
-    // promoted into it, and the toast it replaces only unmounts after its exit.
-    for (let elapsed = promotedAt; elapsed < drainMs; elapsed += DRAIN_TICK) {
+    // Drain in ticks: each shown toast retires on its deadline and unmounts after
+    // its exit, and none of the overflowed ones comes back in its place.
+    for (let elapsed = 0; elapsed < drainMs; elapsed += DRAIN_TICK) {
       act(() => {
         jest.advanceTimersByTime(DRAIN_TICK);
       });
+      expect(screen.queryByText(/burst [012]/, { includeHiddenElements: true })).toBeNull();
     }
 
     expect(screen.queryByText(/burst /)).toBeNull();

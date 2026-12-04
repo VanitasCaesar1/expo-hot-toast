@@ -138,7 +138,7 @@ describe('render isolation, built-in bar', () => {
     renders = {};
 
     // Pausing writes `pausedAt` to the store, which re-renders the Toaster.
-    fireEvent(getByText('held'), 'pressIn');
+    fireEvent(getByText('held', { includeHiddenElements: true }), 'pressIn');
 
     expect(renders.held ?? 0).toBe(0);
     expect(renders.other ?? 0).toBe(0);

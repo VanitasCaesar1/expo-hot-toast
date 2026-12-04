@@ -16,34 +16,23 @@ export const css = /* css */ `
 }
 .eht-stack {
   position: absolute;
-  display: flex;
-  flex-direction: column;
   pointer-events: none;
 }
+/* Items sit at the stack's anchored edge; the Toaster sets each one's offset and scale. */
 .eht-item {
-  width: 100%;
-  display: grid;
-  grid-template-rows: 1fr;
+  position: absolute;
+  left: 0;
+  right: 0;
   pointer-events: none;
-  transition: grid-template-rows var(--eht-shift, 300ms) var(--eht-enter-ease, ease), margin var(--eht-shift, 300ms) var(--eht-enter-ease, ease);
+  transition: transform var(--eht-stack-dur, 320ms) var(--eht-stack-ease, cubic-bezier(0.65, 0, 0.35, 1));
 }
-/* Entering and leaving, a toast's row grows from and shrinks to nothing, so
-   its neighbours slide instead of jumping. */
-.eht-item[data-state='entering'],
-.eht-item[data-state='leaving'] {
-  grid-template-rows: 0fr;
-  margin-top: 0 !important;
-  margin-bottom: 0 !important;
-}
-.eht-item > .eht-clip {
-  min-height: 0;
-  display: flex;
-  overflow: visible;
+.eht-item[data-state='leaving'],
+.eht-item[data-state='leaving'] * {
+  pointer-events: none !important;
 }
 .eht-motion {
   display: flex;
-  /* Never stretched: the toast keeps its own height while its row grows from
-     nothing, or its size is measured as nothing. */
+  /* Never stretched: the toast keeps its own height. */
   align-items: flex-start;
   width: 100%;
   transform: translate3d(0, 0, 0) scale(1);
@@ -59,7 +48,7 @@ export const css = /* css */ `
   transition: none;
 }
 .eht-item[data-state='leaving'] .eht-motion {
-  transform: translate3d(var(--eht-drag-x, 0px), calc(var(--eht-to-y, -60%) + var(--eht-drag-y, 0px)), 0) scale(var(--eht-to-scale, 0.6));
+  transform: translate3d(0, var(--eht-to-y, -60%), 0) scale(var(--eht-to-scale, 0.6));
   opacity: 0;
   transition:
     transform var(--eht-exit, 400ms) var(--eht-exit-ease, ease),
@@ -79,7 +68,17 @@ export const css = /* css */ `
   overflow: hidden;
   font-family: var(--eht-font, -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif);
   -webkit-font-smoothing: antialiased;
-  transition: width var(--eht-morph, 260ms) var(--eht-enter-ease, ease), height var(--eht-morph, 260ms) var(--eht-enter-ease, ease);
+  transition:
+    transform var(--eht-press-up, 320ms) ease-out,
+    width var(--eht-morph, 260ms) var(--eht-morph-ease, var(--eht-enter-ease, ease)),
+    height var(--eht-morph, 260ms) var(--eht-morph-ease, var(--eht-enter-ease, ease));
+}
+.eht-toast[data-pressed] {
+  transform: scale(var(--eht-press-scale, 0.97));
+  transition:
+    transform var(--eht-press-in, 100ms) ease-out,
+    width var(--eht-morph, 260ms) var(--eht-morph-ease, var(--eht-enter-ease, ease)),
+    height var(--eht-morph, 260ms) var(--eht-morph-ease, var(--eht-enter-ease, ease));
 }
 .eht-toast[data-dragging] {
   transition: none;
@@ -343,24 +342,19 @@ export const css = /* css */ `
   to { stroke-dashoffset: var(--eht-circumference); }
 }
 
-/* A collapsed stack shows only the edges of the toasts behind the front one. */
+/* A collapsed stack shows only the edges of the toasts behind the front one:
+   their content fades, then drops out of hit-testing and the tab order. */
+.eht-content {
+  transition: opacity 200ms ease, visibility 0s;
+}
 .eht-item[data-tucked] .eht-content {
   opacity: 0;
-}
-.eht-content {
-  transition: opacity 200ms ease;
+  visibility: hidden;
+  transition: opacity 200ms ease, visibility 0s 200ms;
 }
 
-/* Reduce Motion: toasts fade where they sit, and glyphs arrive finished. */
+/* Reduce Motion: the Toaster flattens the flight (see reducedMotion); glyphs arrive finished. */
 @media (prefers-reduced-motion: reduce) {
-  .eht-item[data-state='entering'] .eht-motion,
-  .eht-item[data-state='leaving'] .eht-motion {
-    transform: none;
-  }
-  .eht-item,
-  .eht-toast {
-    transition-duration: 0ms;
-  }
   .eht-icon[data-pop],
   .eht-draw,
   .eht-mark,
